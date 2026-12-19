@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import {
   BankAccount,
@@ -66,13 +66,29 @@ export const PayEmiModal: React.FC<PayEmiModalProps> = ({
   const [interestInput, setInterestInput] = useState('');
   const [notes, setNotes] = useState('');
 
+  const effectiveBalance = useMemo(() => {
+    if (!loan) return 0;
+    return editingPayment
+      ? round2(loan.outstandingBalance + editingPayment.principalComponent)
+      : loan.outstandingBalance;
+  }, [loan, editingPayment]);
+
   const suggestedSplit = useMemo(() => {
     if (!loan) return { totalAmount: 0, principalComponent: 0, interestComponent: 0 };
-    return calculateNextEmiSplit(loan.outstandingBalance, loan.interestRate, loan.monthlyEmi);
-  }, [loan]);
+    return calculateNextEmiSplit(effectiveBalance, loan.interestRate, loan.monthlyEmi);
+  }, [loan, effectiveBalance]);
+
+  const initKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open || !loan) return;
+    if (!open || !loan) {
+      initKeyRef.current = null;
+      return;
+    }
+    const initKey = `${loan.id}::${editingPayment?.id || 'new'}::${defaultMonth}`;
+    if (initKeyRef.current === initKey) return;
+    initKeyRef.current = initKey;
+
     const defaultAcc =
       accounts.find((a) => a.currency === loan.currency)?.id || accounts[0]?.id || '';
 
@@ -110,16 +126,16 @@ export const PayEmiModal: React.FC<PayEmiModalProps> = ({
       setInterestInput(String(suggestedSplit.interestComponent));
     } else if (nextType === 'extra_principal') {
       setIsManualSplit(true);
-      const amt = Math.min(loan.outstandingBalance, loan.monthlyEmi);
+      const amt = Math.min(effectiveBalance, loan.monthlyEmi);
       setTotalAmount(String(amt));
       setPrincipalInput(String(amt));
       setInterestInput('0');
     } else if (nextType === 'early_settlement') {
       setIsManualSplit(true);
-      const interest = round2((loan.outstandingBalance * loan.interestRate) / 100 / 12);
-      const total = round2(loan.outstandingBalance + interest);
+      const interest = round2((effectiveBalance * loan.interestRate) / 100 / 12);
+      const total = round2(effectiveBalance + interest);
       setTotalAmount(String(total));
-      setPrincipalInput(String(loan.outstandingBalance));
+      setPrincipalInput(String(effectiveBalance));
       setInterestInput(String(interest));
     } else if (nextType === 'partial') {
       setIsManualSplit(true);
@@ -153,20 +169,13 @@ export const PayEmiModal: React.FC<PayEmiModalProps> = ({
     : Math.max(0, round2(parseFloat(totalAmount) || 0));
 
   const autoInterest = Math.min(parsedTotal, suggestedSplit.interestComponent);
-  const autoPrincipal = Math.min(loan.outstandingBalance, round2(Math.max(0, parsedTotal - autoInterest)));
+  const autoPrincipal = Math.min(effectiveBalance, round2(Math.max(0, parsedTotal - autoInterest)));
 
-  const finalPrincipal = isManualSplit ? Math.min(loan.outstandingBalance, parsedPrincipal) : autoPrincipal;
+  const finalPrincipal = isManualSplit ? Math.min(effectiveBalance, parsedPrincipal) : autoPrincipal;
   const finalInterest = isManualSplit ? parsedInterest : round2(Math.max(0, parsedTotal - autoPrincipal));
   const finalTotal = round2(finalPrincipal + finalInterest);
 
-  const projectedBalance = Math.max(
-    0,
-    round2(
-      editingPayment
-        ? loan.outstandingBalance + editingPayment.principalComponent - finalPrincipal
-        : loan.outstandingBalance - finalPrincipal
-    )
-  );
+  const projectedBalance = Math.max(0, round2(effectiveBalance - finalPrincipal));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -375,7 +384,7 @@ export const PayEmiModal: React.FC<PayEmiModalProps> = ({
                   type="number"
                   step="0.01"
                   min="0"
-                  max={loan.outstandingBalance}
+                  max={effectiveBalance}
                   value={principalInput}
                   onChange={(e) => setPrincipalInput(e.target.value)}
                   required

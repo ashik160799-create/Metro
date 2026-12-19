@@ -10,6 +10,7 @@ import {
 import { formatMoney } from '../utils/currency';
 import { roundMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
+import { getTodayDateString } from '../utils/loanMath';
 
 interface CreditCardsViewProps {
   state: FinanceState;
@@ -44,7 +45,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   const [txTitle, setTxTitle] = useState('');
   const [txCategory, setTxCategory] = useState('Shopping');
   const [txAmount, setTxAmount] = useState('');
-  const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
+  const [txDate, setTxDate] = useState(() => getTodayDateString());
   const [txAccountId, setTxAccountId] = useState('');
   const [txNotes, setTxNotes] = useState('');
 
@@ -79,7 +80,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
     setTxTitle(mode === 'bill_payment' ? `${card.cardName} Bill Payment` : '');
     setTxCategory(mode === 'bill_payment' ? 'Credit Card Payment' : 'Shopping');
     setTxAmount(mode === 'bill_payment' && card.outstandingBalance > 0 ? String(card.outstandingBalance) : '');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayDateString();
     setTxDate(today.startsWith(state.selectedMonth) ? today : `${state.selectedMonth}-01`);
     setTxAccountId(
       state.accounts.find((a) => a.currency === card.currency)?.id || state.accounts[0]?.id || ''

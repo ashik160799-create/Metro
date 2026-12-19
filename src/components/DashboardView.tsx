@@ -208,7 +208,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => (firstPayableLoan ? onPayEmi(firstPayableLoan) : onNavigate('loans'))}
+            onClick={() =>
+              firstPayableLoan
+                ? onPayEmi(firstPayableLoan, firstPayableItem?.billingMonth)
+                : onNavigate('loans')
+            }
             className="min-h-[46px] px-2.5 py-2.5 rounded-2xl bg-white/12 hover:bg-white/20 active:scale-[0.98] text-white text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all"
           >
             <CalendarCheck className="w-4 h-4 text-emerald-300 shrink-0" />

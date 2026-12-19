@@ -482,6 +482,7 @@ export interface MonthlySeriesPoint {
   salary: number;
   expenses: number; // actual non-EMI + CC purchases + paid EMI (never double-counted)
   emiPaid: number;
+  emiPrincipalPaid?: number;
   savingsAdded: number;
   netCashFlow: number;
 }
@@ -704,6 +705,11 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
   if (totalMonthEmiPaid > 0) {
     catMap.set('Loan EMI', addMoney(catMap.get('Loan EMI') || 0, totalMonthEmiPaid));
   }
+  const catMapLower = new Map<string, number>();
+  for (const [k, v] of catMap.entries()) {
+    const lk = k.toLowerCase();
+    catMapLower.set(lk, addMoney(catMapLower.get(lk) || 0, v));
+  }
 
   const expenseCategoryBreakdown = Array.from(catMap.entries())
     .map(([category, amount]) => ({
@@ -781,6 +787,7 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
       const loanStartMonth = getMonthKeyFromDate(loan.emiStartDate);
       if (monthKey >= loanStartMonth) {
         const split = calculateNextEmiSplit(loan.outstandingBalance, loan.interestRate, loan.monthlyEmi);
+        const schedRow = getScheduledEmiForMonth(loan, state.emiPayments, monthKey);
         const emiStatus: EmiScheduleItem['status'] =
           dueDate === todayStr ? 'Due Today' : dueDate < todayStr ? 'Overdue' : 'Upcoming';
         selectedMonthEmiSchedule.push({
@@ -791,7 +798,7 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
           currency: loan.currency,
           billingMonth: monthKey,
           dueDate,
-          installmentNumber: loan.nextInstallmentNumber,
+          installmentNumber: schedRow?.installment ?? loan.nextInstallmentNumber,
           amount: split.totalAmount,
           principalComponent: split.principalComponent,
           interestComponent: split.interestComponent,
@@ -901,7 +908,8 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
       state.currencies,
       e.exchangeRateToBase
     );
-    nonEmiActualByCat.set(e.category, addMoney(nonEmiActualByCat.get(e.category) || 0, val));
+    const lk = e.category.toLowerCase();
+    nonEmiActualByCat.set(lk, addMoney(nonEmiActualByCat.get(lk) || 0, val));
     const bucket = classifyExpenseBucket(e.category);
     if (bucket === 'family') familyTransfers = addMoney(familyTransfers, val);
     else if (bucket === 'room') roomExpenses = addMoney(roomExpenses, val);
@@ -918,7 +926,8 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
       t.exchangeRateToBase
     );
     const cat = t.category || 'Credit Card';
-    nonEmiActualByCat.set(cat, addMoney(nonEmiActualByCat.get(cat) || 0, val));
+    const lk = cat.toLowerCase();
+    nonEmiActualByCat.set(lk, addMoney(nonEmiActualByCat.get(lk) || 0, val));
     const bucket = classifyExpenseBucket(cat);
     if (bucket === 'family') familyTransfers = addMoney(familyTransfers, val);
     else if (bucket === 'room') roomExpenses = addMoney(roomExpenses, val);
@@ -938,7 +947,7 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
   if (monthBudgetsNonEmi.length > 0) {
     for (const b of monthBudgetsNonEmi) {
       const limitDash = roundMoney(convertCurrency(b.limitAmount, b.currency, dashCurr, state.currencies));
-      const actualCat = nonEmiActualByCat.get(b.category) || 0;
+      const actualCat = nonEmiActualByCat.get(b.category.toLowerCase()) || 0;
       if (limitDash > actualCat) {
         plannedExpenses = addMoney(plannedExpenses, subMoney(limitDash, actualCat));
       }
@@ -1112,12 +1121,22 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
         )
     );
     const income = addMoney(salary, extra);
+    const monthEmisForActuals = state.emiPayments.filter((p) => p.billingMonth === mk);
     const emiPaid = sumMoney(
-      state.emiPayments
-        .filter((p) => p.billingMonth === mk)
-        .map((p) =>
-          convertWithHistoricalLock(p.totalAmount, p.currency, dashCurr, state.currencies, p.exchangeRateToBase)
+      monthEmisForActuals.map((p) =>
+        convertWithHistoricalLock(p.totalAmount, p.currency, dashCurr, state.currencies, p.exchangeRateToBase)
+      )
+    );
+    const emiPrincipalPaid = sumMoney(
+      monthEmisForActuals.map((p) =>
+        convertWithHistoricalLock(
+          p.principalComponent,
+          p.currency,
+          dashCurr,
+          state.currencies,
+          p.exchangeRateToBase
         )
+      )
     );
     const directExp = sumMoney(
       state.expenses
@@ -1148,25 +1167,29 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
       salary,
       expenses,
       emiPaid,
+      emiPrincipalPaid,
       savingsAdded,
       netCashFlow: subMoney(income, expenses),
     };
   };
 
-  // Automatic Carry Forward of unused positive budget from earlier allocated-salary months (up to 12 prior months)
+  // Automatic Carry Forward of unused positive budget across contiguous months since the earliest allocated salary (up to 12 prior months)
   const earlierSalaryMonths = Array.from(
     new Set(state.incomes.filter((i) => i.type === 'salary' && i.monthKey < monthKey).map((i) => i.monthKey))
-  )
-    .sort()
-    .slice(-12);
+  ).sort();
   let carryForward = 0;
   const priorMonthBreakdown: { monthKey: string; carryAmount: number }[] = [];
-  for (const pm of earlierSalaryMonths) {
-    const pmStats = computeMonthActuals(pm);
-    const pmPool = addMoney(pmStats.salary, carryForward);
-    const unused = Math.max(0, subMoney(pmPool, pmStats.expenses));
-    priorMonthBreakdown.push({ monthKey: pm, carryAmount: unused });
-    carryForward = unused;
+  if (earlierSalaryMonths.length > 0) {
+    const earliestLimit = addMonthsToMonthKey(monthKey, -12);
+    let cursorMonth = earlierSalaryMonths[0] > earliestLimit ? earlierSalaryMonths[0] : earliestLimit;
+    while (cursorMonth < monthKey) {
+      const pmStats = computeMonthActuals(cursorMonth);
+      const pmPool = addMoney(pmStats.salary, carryForward);
+      const unused = Math.max(0, subMoney(pmPool, pmStats.expenses));
+      priorMonthBreakdown.push({ monthKey: cursorMonth, carryAmount: unused });
+      carryForward = unused;
+      cursorMonth = addMonthsToMonthKey(cursorMonth, 1);
+    }
   }
 
   // Expected Next Salary (never added to actual cash balance!)
@@ -1244,7 +1267,11 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     );
     const allExp = sumMoney(
       state.expenses
-        .filter((e) => !monthsWithEmi.has(e.monthKey) || e.category.toLowerCase() !== 'loan emi')
+        .filter(
+          (e) =>
+            e.paymentMethod !== 'Credit Card' &&
+            (!monthsWithEmi.has(e.monthKey) || e.category.toLowerCase() !== 'loan emi')
+        )
         .map((e) =>
           convertWithHistoricalLock(e.amount, e.currency, dashCurr, state.currencies, e.exchangeRateToBase)
         )
@@ -1254,7 +1281,31 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
         convertWithHistoricalLock(p.totalAmount, p.currency, dashCurr, state.currencies, p.exchangeRateToBase)
       )
     );
-    availableBalance = subMoney(subMoney(allInc, allExp), allEmi);
+    const allCcPayments = sumMoney(
+      state.creditCardTransactions
+        .filter((t) => t.txType === 'bill_payment')
+        .map((t) =>
+          convertWithHistoricalLock(t.amount, t.currency, dashCurr, state.currencies, t.exchangeRateToBase)
+        )
+    );
+    const allSavingsOut = sumMoney(
+      state.savingsContributions
+        .filter((s) => s.txType === 'contribution')
+        .map((s) =>
+          convertWithHistoricalLock(s.amount, s.currency, dashCurr, state.currencies, s.exchangeRateToBase)
+        )
+    );
+    const allSavingsIn = sumMoney(
+      state.savingsContributions
+        .filter((s) => s.txType === 'withdrawal')
+        .map((s) =>
+          convertWithHistoricalLock(s.amount, s.currency, dashCurr, state.currencies, s.exchangeRateToBase)
+        )
+    );
+    availableBalance = addMoney(
+      subMoney(subMoney(subMoney(subMoney(allInc, allExp), allEmi), allCcPayments), allSavingsOut),
+      allSavingsIn
+    );
   }
 
   // Automatic Monthly Budget Snapshot using exact required formula:
@@ -1363,8 +1414,9 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
         label: s.label,
         netWorth: roundMoney(cursorNw),
       };
-      // Subtract this month's net cash flow to estimate prior month-end net worth
-      cursorNw = subMoney(cursorNw, s.netCashFlow);
+      // Subtract this month's net worth change: principal repaid reduces cash AND loan liability equally, so only interest lowers net worth
+      const netWorthDelta = addMoney(s.netCashFlow, s.emiPrincipalPaid || 0);
+      cursorNw = subMoney(cursorNw, netWorthDelta);
     }
     return pts;
   })();
@@ -1426,7 +1478,7 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
   if (prefs.budgetExceeded) {
     for (const b of state.budgets) {
       if (b.monthKey !== monthKey) continue;
-      const spent = catMap.get(b.category) || 0;
+      const spent = catMapLower.get(b.category.toLowerCase()) || 0;
       const limitInDash = roundMoney(
         convertCurrency(b.limitAmount, b.currency, dashCurr, state.currencies)
       );

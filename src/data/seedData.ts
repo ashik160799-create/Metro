@@ -542,13 +542,13 @@ export function normalizeFinanceState(parsed: Partial<FinanceState> | null | und
     hasSeenIntro: typeof parsed.hasSeenIntro === 'boolean' ? parsed.hasSeenIntro : true,
     profile: {
       ...DEFAULT_PROFILE,
-      defaultExpenseCurrency: dashCurr,
+      ...(parsed.profile || {}),
+      defaultExpenseCurrency: parsed.profile?.defaultExpenseCurrency || dashCurr,
       salaryCurrency: parsed.profile?.salaryCurrency || dashCurr,
       allocateSalaryToNextMonth:
         typeof parsed.profile?.allocateSalaryToNextMonth === 'boolean'
           ? parsed.profile.allocateSalaryToNextMonth
           : true,
-      ...(parsed.profile || {}),
       notificationPrefs: {
         ...DEFAULT_NOTIFICATION_PREFS,
         ...(parsed.profile?.notificationPrefs || {}),

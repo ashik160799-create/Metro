@@ -4,6 +4,7 @@ import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 
 import { CurrencyCode, FinanceState, InvestmentCategory, InvestmentItem } from '../types/finance';
 import { convertCurrency, formatMoney } from '../utils/currency';
 import { addMoney, percentOf, roundMoney, subMoney, sumMoney } from '../utils/decimal';
+import { getTodayDateString } from '../utils/loanMath';
 
 interface InvestmentsViewProps {
   state: FinanceState;
@@ -33,7 +34,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [editing, setEditing] = useState<InvestmentItem | null>(null);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<InvestmentCategory>('Stocks');
-  const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0, 10));
+  const [purchaseDate, setPurchaseDate] = useState(() => getTodayDateString());
   const [purchaseAmount, setPurchaseAmount] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>(state.dashboardCurrency);
   const [units, setUnits] = useState('1');
@@ -77,7 +78,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     setEditing(null);
     setName('');
     setCategory('Stocks');
-    setPurchaseDate(new Date().toISOString().slice(0, 10));
+    setPurchaseDate(getTodayDateString());
     setPurchaseAmount('');
     setCurrency(state.dashboardCurrency);
     setUnits('1');

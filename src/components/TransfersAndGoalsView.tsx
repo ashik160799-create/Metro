@@ -10,6 +10,7 @@ import {
 } from '../types/finance';
 import { convertCurrency, formatMoney } from '../utils/currency';
 import { clampZero, mulRate, percentOf, roundMoney, subMoney } from '../utils/decimal';
+import { getTodayDateString } from '../utils/loanMath';
 
 interface TransfersViewProps {
   state: FinanceState;
@@ -41,7 +42,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   const [fromAmount, setFromAmount] = useState('');
   const [exchangeRate, setExchangeRate] = useState('1');
   const [transferFee, setTransferFee] = useState('0');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => getTodayDateString());
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -68,7 +69,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
       setExchangeRate('1');
     }
     setTransferFee('0');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayDateString();
     setDate(today.startsWith(state.selectedMonth) ? today : `${state.selectedMonth}-01`);
     setReference('');
     setNotes('');

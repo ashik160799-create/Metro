@@ -4,6 +4,7 @@ import { CurrencyCode, CurrencyInfo, Loan, LoanType } from '../types/finance';
 import {
   calculateAnnualInterestRate,
   calculateMonthlyEmi,
+  getTodayDateString,
   round2,
   simulatePriorPayments,
 } from '../utils/loanMath';
@@ -75,7 +76,7 @@ export const LoanFormModal: React.FC<LoanFormModalProps> = ({
       setShowPriorPayments(editingLoan.initialEmisPaid > 0 || editingLoan.initialPrincipalPaid > 0);
       setNotes(editingLoan.notes || '');
     } else {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getTodayDateString();
       setName('');
       setLender('');
       setLoanType('Personal Loan');

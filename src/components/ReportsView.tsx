@@ -31,7 +31,14 @@ import {
   exportTransactionsToCsv,
 } from '../utils/exportTools';
 import { FinancialSnapshot } from '../utils/financeEngine';
-import { formatMonthLabel } from '../utils/loanMath';
+import { formatMonthLabel, getTodayDateString } from '../utils/loanMath';
+
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 type PeriodFilter = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 
@@ -56,7 +63,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onNotify,
 }) => {
   const [period, setPeriod] = useState<PeriodFilter>('monthly');
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getTodayDateString();
   const [customFrom, setCustomFrom] = useState(`${state.selectedMonth}-01`);
   const [customTo, setCustomTo] = useState(todayStr);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -73,8 +80,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       const end = new Date();
       const start = new Date();
       start.setDate(end.getDate() - 6);
-      const from = start.toISOString().slice(0, 10);
-      const to = end.toISOString().slice(0, 10);
+      const from = formatLocalDate(start);
+      const to = formatLocalDate(end);
       return { from, to, label: `Last 7 Days (${from} to ${to})` };
     }
     if (period === 'monthly') {
@@ -99,9 +106,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   }, [period, todayStr, state.selectedMonth, selectedYear, customFrom, customTo]);
 
   // Period-filtered report totals (no double-counting CC bill payments or transfers)
+  // Monthly view uses budget monthKey so salaries received on the 26th (allocated to next month) match Home & Annual charts.
   const periodStats = useMemo(() => {
-    const txs = snapshot.unifiedTransactions.filter(
-      (t) => t.date >= range.from && t.date <= range.to
+    const txs = snapshot.unifiedTransactions.filter((t) =>
+      period === 'monthly'
+        ? t.monthKey === state.selectedMonth
+        : t.date >= range.from && t.date <= range.to
     );
 
     const income = sumMoney(

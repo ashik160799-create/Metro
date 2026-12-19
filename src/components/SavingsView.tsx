@@ -11,6 +11,7 @@ import { formatMoney } from '../utils/currency';
 import { roundMoney, sumMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
 import { convertCurrency } from '../utils/currency';
+import { getTodayDateString } from '../utils/loanMath';
 
 interface SavingsViewProps {
   state: FinanceState;
@@ -44,7 +45,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
   // Contribution / Withdrawal modal
   const [txModal, setTxModal] = useState<{ goal: SavingsGoalComputed; mode: 'contribution' | 'withdrawal' } | null>(null);
   const [txAmount, setTxAmount] = useState('');
-  const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
+  const [txDate, setTxDate] = useState(() => getTodayDateString());
   const [txAccountId, setTxAccountId] = useState('');
   const [txNotes, setTxNotes] = useState('');
 
@@ -88,7 +89,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
   const openTxModal = (goal: SavingsGoalComputed, mode: 'contribution' | 'withdrawal') => {
     setTxModal({ goal, mode });
     setTxAmount('');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayDateString();
     setTxDate(today.startsWith(state.selectedMonth) ? today : `${state.selectedMonth}-01`);
     setTxAccountId(
       state.accounts.find((a) => a.currency === goal.currency)?.id || state.accounts[0]?.id || ''

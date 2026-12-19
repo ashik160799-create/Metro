@@ -9,6 +9,7 @@ import {
   formatMonthLabel,
   getBudgetMonthForSalaryDate,
   getDueDateForMonth,
+  getTodayDateString,
 } from '../utils/loanMath';
 
 interface IncomeViewProps {
@@ -98,7 +99,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
       const profSal = Number(state.profile.expectedMonthlySalary) || 0;
       setBasicSalary(profSal > 0 ? String(profSal) : '');
     } else {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getTodayDateString();
       const d = today.startsWith(activeMonth) ? today : `${activeMonth}-01`;
       setReceivedDate(d);
       setMonthKey(activeMonth);
@@ -224,7 +225,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
   const openAddUpcomingModal = () => {
     setEditingUpcoming(null);
     setUpTitle('Monthly Salary');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayDateString();
     const baseMonth = allocateNext
       ? today.slice(0, 7)
       : activeMonth;

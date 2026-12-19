@@ -93,6 +93,7 @@ import {
   UserProfile,
 } from './types/finance';
 import { computeFinancialSnapshot, getCurrentRateToAed } from './utils/financeEngine';
+import { formatMonthLabel, getTodayDateString } from './utils/loanMath';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -731,19 +732,43 @@ export default function App() {
     editingId?: string
   ) => {
     const id = editingId || makeId('upsal');
-    setState((prev) => ({
-      ...prev,
-      upcomingSalaries: editingId
-        ? (prev.upcomingSalaries || []).map((us) => (us.id === editingId ? { ...us, ...entryData } : us))
-        : [{ ...entryData, id, createdAt: new Date().toISOString() }, ...(prev.upcomingSalaries || [])],
-      auditLogs: withAudit(
-        prev,
-        editingId ? 'update' : 'create',
-        'upcoming_salary',
-        id,
-        `${editingId ? 'Updated' : 'Scheduled'} expected salary ${entryData.title} (${entryData.currency} ${entryData.amount})`
-      ),
-    }));
+    setState((prev) => {
+      const existing = editingId ? (prev.upcomingSalaries || []).find((us) => us.id === editingId) : undefined;
+      const syncedIncomes =
+        existing?.status === 'received' && existing.receivedIncomeId
+          ? prev.incomes.map((inc) =>
+              inc.id === existing.receivedIncomeId
+                ? {
+                    ...inc,
+                    monthKey: entryData.monthKey,
+                    receivedDate: entryData.expectedDate,
+                    title: entryData.title,
+                    currency: entryData.currency,
+                    exchangeRateToBase: getCurrentRateToAed(entryData.currency, prev.currencies),
+                    basicSalary: entryData.amount,
+                    allowances: 0,
+                    totalAmount: entryData.amount,
+                    accountId: entryData.accountId,
+                    notes: entryData.notes || inc.notes,
+                  }
+                : inc
+            )
+          : prev.incomes;
+      return {
+        ...prev,
+        incomes: syncedIncomes,
+        upcomingSalaries: editingId
+          ? (prev.upcomingSalaries || []).map((us) => (us.id === editingId ? { ...us, ...entryData } : us))
+          : [{ ...entryData, id, createdAt: new Date().toISOString() }, ...(prev.upcomingSalaries || [])],
+        auditLogs: withAudit(
+          prev,
+          editingId ? 'update' : 'create',
+          'upcoming_salary',
+          id,
+          `${editingId ? 'Updated' : 'Scheduled'} expected salary ${entryData.title} (${entryData.currency} ${entryData.amount})`
+        ),
+      };
+    });
     showToast(editingId ? 'Expected salary updated.' : 'Expected salary scheduled (Pending).');
   };
 
@@ -774,11 +799,10 @@ export default function App() {
     });
   };
 
-  const handleMarkSalaryReceived = (entry: UpcomingSalary) => {
-    if (entry.status === 'received') return;
+  const commitMarkSalaryReceived = (entry: UpcomingSalary) => {
     const incomeId = makeId('inc');
     const now = new Date().toISOString();
-    const today = now.slice(0, 10);
+    const today = getTodayDateString();
     setState((prev) => ({
       ...prev,
       incomes: [
@@ -813,6 +837,27 @@ export default function App() {
       ),
     }));
     showToast('Salary marked Received and added to your cash balance.');
+  };
+
+  const handleMarkSalaryReceived = (entry: UpcomingSalary) => {
+    if (entry.status === 'received') return;
+    const duplicate = state.incomes.find(
+      (i) => i.type === 'salary' && i.monthKey === entry.monthKey
+    );
+    if (duplicate) {
+      setPendingConfirm({
+        title: `Salary already recorded for ${formatMonthLabel(entry.monthKey)}`,
+        message: `"${duplicate.title}" (${duplicate.currency} ${duplicate.totalAmount}) is already assigned to this budget month. Are you sure you want to record this salary too?`,
+        confirmLabel: 'Mark Received Anyway',
+        variant: 'primary',
+        action: () => {
+          setPendingConfirm(null);
+          commitMarkSalaryReceived(entry);
+        },
+      });
+      return;
+    }
+    commitMarkSalaryReceived(entry);
   };
 
   const handleRevertSalaryPending = (entry: UpcomingSalary) => {

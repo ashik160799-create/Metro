@@ -131,7 +131,7 @@ export const calculateNextEmiSplit = calculateEmiSplit;
 export function getDefaultPaymentDateForMonth(monthKey: string, dueDay = 5): string {
   const [y, m] = monthKey.split('-').map(Number);
   if (!y || !m) {
-    return new Date().toISOString().slice(0, 10);
+    return getTodayDateString();
   }
   const daysInMonth = new Date(y, m, 0).getDate();
   const clampedDay = Math.max(1, Math.min(daysInMonth, dueDay || 5));
@@ -382,8 +382,19 @@ export function buildAmortizationSchedule(
   }
 
   // 2. Recorded in-app EMI payments
+  let regularRecordedCount = 0;
+  let lastRegularMonth: string | null = null;
+  const paidRegularMonths = new Set<string>();
   loanPayments.forEach((payment, idx) => {
     const instNum = priorCount + idx + 1;
+    const isRegular = (payment.paymentType || 'emi') === 'emi';
+    if (isRegular) {
+      regularRecordedCount++;
+      paidRegularMonths.add(payment.billingMonth);
+      if (!lastRegularMonth || payment.billingMonth > lastRegularMonth) {
+        lastRegularMonth = payment.billingMonth;
+      }
+    }
     const closing = round2(Math.max(0, balance - payment.principalComponent));
     rows.push({
       installment: instNum,
@@ -399,17 +410,24 @@ export function buildAmortizationSchedule(
   });
 
   // 3. Remaining projected installments (cap at max 360 extra rows to prevent infinite loops if EMI <= interest)
+  // Keep future scheduled monthKeys anchored to the regular EMI schedule so extra_principal prepayments never shift due months.
   let inst = rows.length + 1;
+  let nextScheduleMonth = lastRegularMonth
+    ? addMonthsToMonthKey(lastRegularMonth, 1)
+    : addMonthsToMonthKey(startMonth, priorCount + regularRecordedCount);
   const maxRows = Math.max(loan.totalTenure + 12, 360);
   let guard = 0;
   while (balance > 0.01 && inst <= maxRows && guard < 360) {
     guard++;
+    while (paidRegularMonths.has(nextScheduleMonth)) {
+      nextScheduleMonth = addMonthsToMonthKey(nextScheduleMonth, 1);
+    }
     const split = calculateEmiSplit(balance, loan.interestRate, loan.monthlyEmi);
     if (split.principalComponent <= 0) break; // Interest exceeds EMI, stop projection
     const closing = round2(Math.max(0, balance - split.principalComponent));
     rows.push({
       installment: inst,
-      monthKey: addMonthsToMonthKey(startMonth, inst - 1),
+      monthKey: nextScheduleMonth,
       openingBalance: balance,
       emi: split.totalAmount,
       principal: split.principalComponent,
@@ -419,6 +437,7 @@ export function buildAmortizationSchedule(
     });
     balance = closing;
     inst++;
+    nextScheduleMonth = addMonthsToMonthKey(nextScheduleMonth, 1);
   }
 
   return rows;

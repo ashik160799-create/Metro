@@ -23,7 +23,7 @@ import {
 import { convertCurrency, formatMoney } from '../utils/currency';
 import { addMoney, percentOf, roundMoney, subMoney, sumMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
-import { formatMonthLabel } from '../utils/loanMath';
+import { formatMonthLabel, getTodayDateString } from '../utils/loanMath';
 
 interface ExpensesViewProps {
   state: FinanceState;
@@ -106,7 +106,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setAmount('');
     const defCurr = state.profile.defaultExpenseCurrency || state.dashboardCurrency;
     setCurrency(defCurr);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayDateString();
     setDate(today.startsWith(activeMonth) ? today : `${activeMonth}-01`);
     setMonthKey(activeMonth);
     setPaymentMethod('Bank Transfer');
@@ -213,14 +213,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         : monthExpenses;
     effectiveDirectExpenses.forEach((e) => {
       const val = roundMoney(convertCurrency(e.amount, e.currency, dashCurr, state.currencies));
-      map.set(e.category, addMoney(map.get(e.category) || 0, val));
+      const key = e.category.toLowerCase();
+      map.set(key, addMoney(map.get(key) || 0, val));
     });
     monthCcPurchases.forEach((t) => {
       const val = roundMoney(convertCurrency(t.amount, t.currency, dashCurr, state.currencies));
-      map.set(t.category, addMoney(map.get(t.category) || 0, val));
+      const key = (t.category || 'Credit Card').toLowerCase();
+      map.set(key, addMoney(map.get(key) || 0, val));
     });
     if (monthTotals.emiTotal > 0) {
-      map.set('Loan EMI', addMoney(map.get('Loan EMI') || 0, monthTotals.emiTotal));
+      map.set('loan emi', addMoney(map.get('loan emi') || 0, monthTotals.emiTotal));
     }
     return map;
   }, [monthExpenses, monthCcPurchases, monthTotals.emiTotal, dashCurr, state.currencies]);
@@ -366,7 +368,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           <h2 className="text-base font-bold text-[#0B1F3A]">Monthly Budgets · {monthLabel}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {monthBudgets.map((b) => {
-              const spent = spentByCategory.get(b.category) || 0;
+              const spent = spentByCategory.get(b.category.toLowerCase()) || 0;
               const limitInDash = roundMoney(
                 convertCurrency(b.limitAmount, b.currency, dashCurr, state.currencies)
               );
@@ -811,11 +813,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   onChange={(e) => setBudgetCat(e.target.value)}
                   className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-[#0B1F3A]"
                 >
-                  {state.expenseCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
+                  {state.expenseCategories
+                    .filter((c) => c.toLowerCase() !== 'loan emi')
+                    .map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                 </select>
               </div>
               <div>

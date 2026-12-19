@@ -184,21 +184,6 @@ export async function loadUserFinanceState(
       db.select().from(reminders).where(and(eq(reminders.userId, userId), eq(reminders.reminderType, 'expected_salary'))),
     ]);
 
-    const hasCloudData =
-      currRows.length > 0 ||
-      accRows.length > 0 ||
-      loanRows.length > 0 ||
-      txRows.length > 0 ||
-      ccRows.length > 0 ||
-      savGoalRows.length > 0 ||
-      invRows.length > 0 ||
-      finGoalRows.length > 0 ||
-      reminderRows.length > 0;
-
-    if (!hasCloudData) {
-      return { hasCloudData: false, hasPin: Boolean(prof.pinHash), state: null };
-    }
-
     let parsedNotifRaw: Record<string, unknown> = {};
     try {
       parsedNotifRaw = JSON.parse(prof.notificationPrefs || '{}');
@@ -213,6 +198,22 @@ export async function loadUserFinanceState(
     };
     const { _salaryConfig: _ignoredSalaryCfg, ...notifOnly } = parsedNotifRaw;
     void _ignoredSalaryCfg;
+
+    const hasCloudData =
+      currRows.length > 0 ||
+      accRows.length > 0 ||
+      loanRows.length > 0 ||
+      txRows.length > 0 ||
+      ccRows.length > 0 ||
+      savGoalRows.length > 0 ||
+      invRows.length > 0 ||
+      finGoalRows.length > 0 ||
+      reminderRows.length > 0 ||
+      toNum(salaryCfg.expectedMonthlySalary, 0) > 0;
+
+    if (!hasCloudData) {
+      return { hasCloudData: false, hasPin: Boolean(prof.pinHash), state: null };
+    }
     const parsedNotif = {
       upcomingEmi: true,
       overdueEmi: true,
