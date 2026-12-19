@@ -636,3 +636,70 @@ export function clearFinanceState(uid?: string | null): void {
     // Ignore storage errors gracefully
   }
 }
+
+export function countUserRecords(s: FinanceState): number {
+  return (
+    s.loans.length +
+    s.emiPayments.length +
+    s.incomes.length +
+    s.upcomingSalaries.length +
+    s.expenses.length +
+    s.accounts.length +
+    s.creditCards.length +
+    s.creditCardTransactions.length +
+    s.savingsGoals.length +
+    s.savingsContributions.length +
+    s.investments.length +
+    s.investmentTransactions.length +
+    s.transfers.length +
+    s.financialGoals.length
+  );
+}
+
+function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] {
+  const seen = new Set(primary.map((item) => item.id));
+  const extras = secondary.filter((item) => !seen.has(item.id));
+  return [...primary, ...extras];
+}
+
+export function mergeFinanceStates(primary: FinanceState, localGuest: FinanceState): FinanceState {
+  const mergedExpenseCategories = Array.from(
+    new Set([...primary.expenseCategories, ...localGuest.expenseCategories])
+  );
+  const mergedIncomeCategories = Array.from(
+    new Set([...primary.incomeCategories, ...localGuest.incomeCategories])
+  );
+  const seenBudgetKeys = new Set(
+    primary.budgets.map((b) => `${b.monthKey || 'default'}:${b.category}`)
+  );
+  const extraBudgets = localGuest.budgets.filter(
+    (b) => !seenBudgetKeys.has(`${b.monthKey || 'default'}:${b.category}`)
+  );
+  return {
+    ...primary,
+    loans: mergeById(primary.loans, localGuest.loans),
+    emiPayments: mergeById(primary.emiPayments, localGuest.emiPayments),
+    incomes: mergeById(primary.incomes, localGuest.incomes),
+    upcomingSalaries: mergeById(primary.upcomingSalaries, localGuest.upcomingSalaries),
+    expenses: mergeById(primary.expenses, localGuest.expenses),
+    accounts: mergeById(primary.accounts, localGuest.accounts),
+    creditCards: mergeById(primary.creditCards, localGuest.creditCards),
+    creditCardTransactions: mergeById(
+      primary.creditCardTransactions,
+      localGuest.creditCardTransactions
+    ),
+    savingsGoals: mergeById(primary.savingsGoals, localGuest.savingsGoals),
+    savingsContributions: mergeById(primary.savingsContributions, localGuest.savingsContributions),
+    investments: mergeById(primary.investments, localGuest.investments),
+    investmentTransactions: mergeById(
+      primary.investmentTransactions,
+      localGuest.investmentTransactions
+    ),
+    transfers: mergeById(primary.transfers, localGuest.transfers),
+    financialGoals: mergeById(primary.financialGoals, localGuest.financialGoals),
+    budgets: [...primary.budgets, ...extraBudgets],
+    incomeCategories: mergedIncomeCategories,
+    expenseCategories: mergedExpenseCategories,
+  };
+}
+

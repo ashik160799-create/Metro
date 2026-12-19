@@ -256,10 +256,10 @@ export const LoansView: React.FC<LoansViewProps> = ({
                       <h2 className="mt-1 text-xl font-extrabold text-[#0B1F3A]">{loan.name}</h2>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 sm:gap-2 flex-nowrap">
                       {loan.status === 'Active' &&
                         (paidThisMonth ? (
-                          <span className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap">
+                          <span className="min-h-[40px] sm:min-h-[44px] px-3 sm:px-4 py-2 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap">
                             <CheckCircle2 className="w-4 h-4 shrink-0" />
                             <span>Paid ({formatShortMonthLabel(state.selectedMonth)})</span>
                           </span>
@@ -272,7 +272,7 @@ export const LoansView: React.FC<LoansViewProps> = ({
                                   ? onMarkAsPaid(loan, state.selectedMonth)
                                   : onPayEmi(loan)
                               }
-                              className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-sm font-bold transition-all inline-flex items-center gap-1.5 whitespace-nowrap"
+                              className="min-h-[40px] sm:min-h-[44px] px-3 sm:px-5 py-2 sm:py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold transition-all inline-flex items-center gap-1.5 whitespace-nowrap"
                             >
                               <CheckCircle2 className="w-4 h-4 shrink-0" />
                               <span>Mark as Paid</span>
@@ -280,7 +280,7 @@ export const LoansView: React.FC<LoansViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onPayEmi(loan)}
-                              className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-[#0B1F3A] hover:bg-slate-50 text-xs font-bold transition-colors whitespace-nowrap"
+                              className="min-h-[40px] sm:min-h-[44px] px-3 sm:px-3.5 py-2 rounded-2xl border border-slate-200 text-[#0B1F3A] hover:bg-slate-50 text-xs font-bold transition-colors whitespace-nowrap"
                             >
                               Custom
                             </button>
@@ -289,7 +289,7 @@ export const LoansView: React.FC<LoansViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onEditLoan(loan)}
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl border border-slate-200 text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50"
+                        className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-2xl border border-slate-200 text-slate-600 hover:text-[#0B1F3A] hover:bg-slate-50 shrink-0"
                         aria-label={`Edit ${loan.name}`}
                       >
                         <Edit3 className="w-4 h-4" />
@@ -297,7 +297,7 @@ export const LoansView: React.FC<LoansViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteLoan(loan)}
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50"
+                        className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-2xl border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50 shrink-0"
                         aria-label={`Delete ${loan.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
@@ -306,22 +306,30 @@ export const LoansView: React.FC<LoansViewProps> = ({
                   </div>
 
                   {/* Primary Balance */}
-                  <div className="mt-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="mt-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
                     <div>
                       <p className="text-xs text-slate-600">Still Left to Pay</p>
-                      <p className="font-num text-2xl sm:text-3xl font-extrabold text-[#0B1F3A] mt-0.5">
-                        {formatDualMoney(
-                          loan.outstandingBalance,
-                          loan.currency,
-                          dashCurr,
-                          state.currencies,
-                          { convertedOverride: convertedBal }
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
+                        <p className="font-num text-2xl sm:text-3xl font-extrabold text-[#0B1F3A] whitespace-nowrap">
+                          {formatMoney(
+                            loan.currency === dashCurr ? loan.outstandingBalance : convertedBal,
+                            dashCurr,
+                            state.currencies,
+                            { hideDecimalsIfWhole: true }
+                          )}
+                        </p>
+                        {loan.currency !== dashCurr && Math.abs(loan.outstandingBalance) >= 0.005 && (
+                          <span className="font-num text-sm font-semibold text-slate-500 whitespace-nowrap">
+                            ({formatMoney(loan.outstandingBalance, loan.currency, state.currencies, {
+                              hideDecimalsIfWhole: true,
+                            })})
+                          </span>
                         )}
-                      </p>
+                      </div>
                     </div>
                     <div className="text-left sm:text-right">
-                      <p className="text-xs text-slate-600">Original Loan</p>
-                      <p className="font-num text-base font-bold text-[#0B1F3A] mt-0.5">
+                      <p className="text-xs text-slate-500">Original Loan</p>
+                      <p className="font-num text-sm font-bold text-slate-700 mt-0.5">
                         {formatDualMoney(loan.originalAmount, loan.currency, dashCurr, state.currencies)}
                       </p>
                     </div>
@@ -335,18 +343,18 @@ export const LoansView: React.FC<LoansViewProps> = ({
                         style={{ width: `${loan.progressPercent}%` }}
                       />
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                       <span className="font-num font-bold text-emerald-700">
-                        {loan.progressPercent.toFixed(1)}% paid off (
-                        {formatDualMoney(loan.totalPrincipalPaid, loan.currency, dashCurr, state.currencies)}
-                        )
+                        {loan.progressPercent.toFixed(1)}% paid off
+                        {loan.totalPrincipalPaid > 0
+                          ? ` · ${formatDualMoney(loan.totalPrincipalPaid, loan.currency, dashCurr, state.currencies)}`
+                          : ''}
                       </span>
                       <span className="font-num text-slate-600">
                         Total paid:{' '}
-                        {formatDualMoney(loan.totalPaid, loan.currency, dashCurr, state.currencies)}{' '}
-                        (Interest:{' '}
+                        {formatDualMoney(loan.totalPaid, loan.currency, dashCurr, state.currencies)}
+                        {' · '}Interest:{' '}
                         {formatDualMoney(loan.totalInterestPaid, loan.currency, dashCurr, state.currencies)}
-                        )
                       </span>
                     </div>
                   </div>

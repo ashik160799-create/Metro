@@ -90,7 +90,7 @@ export function formatDualMoney(
   options?: { hideDecimalsIfWhole?: boolean; convertedOverride?: number }
 ): string {
   const opts = { hideDecimalsIfWhole: options?.hideDecimalsIfWhole ?? true };
-  if (currencyCode === primaryCurrency) {
+  if (currencyCode === primaryCurrency || Math.abs(amount) < 0.005) {
     return formatMoney(amount, primaryCurrency, currencies, opts);
   }
   const converted =

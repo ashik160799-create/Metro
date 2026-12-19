@@ -23,7 +23,7 @@ export function getAuthErrorMessage(err: unknown): string {
 
   switch (code) {
     case 'auth/unauthorized-domain':
-      return `Add "${host}" to Firebase Console → Authentication → Settings → Authorized domains.`;
+      return `Add "${host}" to Firebase Console (${firebaseConfig.projectId}) → Authentication → Settings → Authorized domains.`;
     case 'auth/popup-blocked':
       return 'Popup was blocked by your browser. Please allow popups and try again.';
     case 'auth/popup-closed-by-user':

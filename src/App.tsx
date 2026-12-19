@@ -49,12 +49,14 @@ import { TransactionsView } from './components/TransactionsView';
 import { GoalsView, TransfersView } from './components/TransfersAndGoalsView';
 import {
   clearFinanceState,
+  countUserRecords,
   createEmptyState,
   createInitialSeedState,
   DEFAULT_EXPENSE_CATEGORIES,
   getCurrentMonthKey,
   hasStoredFinanceState,
   loadFinanceState,
+  mergeFinanceStates,
   normalizeFinanceState,
   saveFinanceState,
 } from './data/seedData';
@@ -128,6 +130,10 @@ export default function App() {
   const [activeStorageUid, setActiveStorageUid] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [guestRecordCount, setGuestRecordCount] = useState<number>(() =>
+    hasStoredFinanceState(null) ? countUserRecords(loadFinanceState(null)) : 0
+  );
   const hydratedUidRef = useRef<string | null>(null);
   const activeStorageUidRef = useRef<string | null>(null);
   const skipNextSyncRef = useRef(false);
@@ -193,8 +199,11 @@ export default function App() {
 
   // Cloud sync helper
   const syncToCloud = useCallback(
-    async (payload: FinanceState, silent = true) => {
-      if (!auth.currentUser || !navigator.onLine) return;
+    async (payload: FinanceState, silent = true): Promise<boolean> => {
+      if (!auth.currentUser || !navigator.onLine) {
+        if (!silent) showToast('Saved locally; will sync when connection returns.');
+        return false;
+      }
       setIsSyncing(true);
       try {
         const res = await authFetch('/api/finance/state', {
@@ -205,9 +214,19 @@ export default function App() {
           const data = (await res.json()) as { syncedAt?: string };
           setLastSyncedAt(data.syncedAt || new Date().toISOString());
           if (!silent) showToast('Synced to cloud account.');
+          return true;
         }
+        if (!silent) {
+          showToast(
+            res.status === 404
+              ? 'Cloud sync server not available on this domain. Data saved locally.'
+              : `Cloud sync failed (${res.status}). Data saved locally.`
+          );
+        }
+        return false;
       } catch {
         if (!silent) showToast('Saved locally; will sync when connection returns.');
+        return false;
       } finally {
         setIsSyncing(false);
       }
@@ -218,7 +237,9 @@ export default function App() {
   // Handle redirect-based Google Sign-In results (fallback on mobile/PWA)
   useEffect(() => {
     void completeGoogleRedirectSignIn().catch((err) => {
-      showToast(getAuthErrorMessage(err));
+      const msg = getAuthErrorMessage(err);
+      setAuthError(msg);
+      showToast(msg);
     });
   }, [showToast]);
 
@@ -254,6 +275,11 @@ export default function App() {
       setHasPin(userLocalPin);
       setIsLocked(userLocalPin);
 
+      const guestHasData = hasStoredFinanceState(null);
+      const guestState = guestHasData ? loadFinanceState(null) : null;
+      const guestCount = guestState ? countUserRecords(guestState) : 0;
+      setGuestRecordCount(guestCount);
+
       const userHasOwnLocal = hasStoredFinanceState(user.uid);
       const userOwnLocalState = userHasOwnLocal
         ? loadFinanceState(user.uid)
@@ -271,6 +297,7 @@ export default function App() {
       skipNextLocalSaveRef.current = true;
       skipNextSyncRef.current = true;
       setState(userOwnLocalState);
+      setAuthError(null);
 
       try {
         const res = await authFetch('/api/finance/state');
@@ -306,15 +333,27 @@ export default function App() {
           setState(nextState);
           setLastSyncedAt(new Date().toISOString());
         } else {
-          // Brand new cloud account: sync only this user's own data (clean empty state for new users)
-          await syncToCloud(userOwnLocalState, true);
+          // Brand new cloud account: auto-sync local guest records into this Google account
+          const initialToSync =
+            guestState && guestCount > 0
+              ? mergeFinanceStates(userOwnLocalState, guestState)
+              : userOwnLocalState;
+          skipNextSyncRef.current = true;
+          saveFinanceState(initialToSync, user.uid);
+          setState(initialToSync);
+          const ok = await syncToCloud(initialToSync, true);
+          if (ok && guestCount > 0) {
+            clearFinanceState(null);
+            setGuestRecordCount(0);
+            showToast(`Synced ${guestCount} local records to your Google account.`);
+          }
         }
       } catch {
         // Offline or transient error — this user's isolated local state stays active
       }
     });
     return () => unsub();
-  }, [syncToCloud]);
+  }, [syncToCloud, showToast]);
 
   // Debounced auto-sync to PostgreSQL when signed in & online
   useEffect(() => {
@@ -345,19 +384,48 @@ export default function App() {
 
   // Auth & PIN Handlers
   const handleSignIn = async () => {
+    setAuthError(null);
     try {
       const cred = await signInWithGoogle();
       if (cred) {
         showToast('Signed in with Google.');
       }
     } catch (err) {
-      showToast(getAuthErrorMessage(err));
+      const msg = getAuthErrorMessage(err);
+      setAuthError(msg);
+      showToast(msg);
+    }
+  };
+
+  const handleSyncLocalToCloud = async () => {
+    if (!authUser || !hasStoredFinanceState(null)) return;
+    const guestState = loadFinanceState(null);
+    const guestCount = countUserRecords(guestState);
+    if (guestCount === 0) {
+      setGuestRecordCount(0);
+      return;
+    }
+    const merged = mergeFinanceStates(state, guestState);
+    const addedCount = Math.max(0, countUserRecords(merged) - countUserRecords(state));
+    skipNextSyncRef.current = true;
+    saveFinanceState(merged, authUser.uid);
+    setState(merged);
+    const ok = await syncToCloud(merged, false);
+    if (ok) {
+      clearFinanceState(null);
+      setGuestRecordCount(0);
+      showToast(
+        addedCount > 0
+          ? `Merged & synced ${addedCount} new local records to Google.`
+          : 'All local records are already synced with Google.'
+      );
     }
   };
 
   const handleSignOut = async () => {
     await logOut();
     setLastSyncedAt(null);
+    setAuthError(null);
     showToast('Signed out.');
   };
 
@@ -1910,9 +1978,12 @@ export default function App() {
               hasPin={hasPin}
               isSyncing={isSyncing}
               lastSyncedAt={lastSyncedAt}
+              authError={authError}
+              guestRecordCount={guestRecordCount}
               onSignIn={() => void handleSignIn()}
               onSignOut={() => void handleSignOut()}
               onManualSync={() => void syncToCloud(state, false)}
+              onSyncLocalToCloud={() => void handleSyncLocalToCloud()}
               onSetPin={handleSetPin}
               onLockNow={() => setIsLocked(true)}
               onDeleteAccount={handleDeleteCloudAccount}

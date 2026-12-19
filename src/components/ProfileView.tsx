@@ -31,9 +31,12 @@ interface ProfileViewProps {
   hasPin: boolean;
   isSyncing: boolean;
   lastSyncedAt: string | null;
+  authError?: string | null;
+  guestRecordCount?: number;
   onSignIn: () => void;
   onSignOut: () => void;
   onManualSync: () => void;
+  onSyncLocalToCloud?: () => void;
   onSetPin: (pin: string | null) => Promise<void>;
   onLockNow: () => void;
   onDeleteAccount: () => void;
@@ -72,9 +75,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   hasPin,
   isSyncing,
   lastSyncedAt,
+  authError,
+  guestRecordCount,
   onSignIn,
   onSignOut,
   onManualSync,
+  onSyncLocalToCloud,
   onSetPin,
   onLockNow,
   onDeleteAccount,
@@ -563,12 +569,57 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <span>Sign Out</span>
                   </button>
                 </div>
+                {authError && (
+                  <div className="rounded-2xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 space-y-2">
+                    <p>{authError}</p>
+                    {typeof window !== 'undefined' &&
+                      authError.includes('Authorized domains') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(window.location.hostname);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-red-700 font-bold text-[11px] hover:bg-red-100"
+                        >
+                          Copy domain ({window.location.hostname})
+                        </button>
+                      )}
+                  </div>
+                )}
+                {guestRecordCount && guestRecordCount > 0 && onSyncLocalToCloud && (
+                  <button
+                    type="button"
+                    onClick={onSyncLocalToCloud}
+                    disabled={isSyncing}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Sync {guestRecordCount} Local Records to Google</span>
+                  </button>
+                )}
               </>
             ) : (
               <>
                 <p className="text-xs text-slate-600">
                   Sign in with Google to enable private cloud backup and cross-device sync for all your financial records.
                 </p>
+                {authError && (
+                  <div className="rounded-2xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 space-y-2">
+                    <p>{authError}</p>
+                    {typeof window !== 'undefined' &&
+                      authError.includes('Authorized domains') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(window.location.hostname);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white border border-red-200 text-red-700 font-bold text-[11px] hover:bg-red-100"
+                        >
+                          Copy domain ({window.location.hostname})
+                        </button>
+                      )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={onSignIn}
