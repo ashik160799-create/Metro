@@ -58,7 +58,14 @@ import {
   normalizeFinanceState,
   saveFinanceState,
 } from './data/seedData';
-import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase';
+import {
+  auth,
+  authFetch,
+  completeGoogleRedirectSignIn,
+  getAuthErrorMessage,
+  logOut,
+  signInWithGoogle,
+} from './lib/firebase';
 import {
   BankAccount,
   BankAccountComputed,
@@ -198,6 +205,13 @@ export default function App() {
     [showToast]
   );
 
+  // Handle redirect-based Google Sign-In results (fallback on mobile/PWA)
+  useEffect(() => {
+    void completeGoogleRedirectSignIn().catch((err) => {
+      showToast(getAuthErrorMessage(err));
+    });
+  }, [showToast]);
+
   // Firebase Auth listener & strict per-user local + cloud hydration
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -322,10 +336,12 @@ export default function App() {
   // Auth & PIN Handlers
   const handleSignIn = async () => {
     try {
-      await signInWithGoogle();
-      showToast('Signed in with Google.');
-    } catch {
-      showToast('Sign-in popup was closed.');
+      const cred = await signInWithGoogle();
+      if (cred) {
+        showToast('Signed in with Google.');
+      }
+    } catch (err) {
+      showToast(getAuthErrorMessage(err));
     }
   };
 
