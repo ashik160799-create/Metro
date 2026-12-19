@@ -15,13 +15,17 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  PiggyBank,
   RotateCcw,
   Share2,
   Table,
+  Target,
   Trash2,
+  TrendingUp,
   Upload,
+  Wallet,
 } from 'lucide-react';
-import { FinanceState } from '../types/finance';
+import { FinanceState, NavSection } from '../types/finance';
 import { formatMoney } from '../utils/currency';
 import { addMoney, subMoney, sumMoney } from '../utils/decimal';
 import {
@@ -45,6 +49,7 @@ type PeriodFilter = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 interface ReportsViewProps {
   state: FinanceState;
   snapshot: FinancialSnapshot;
+  onNavigate?: (nav: NavSection) => void;
   onRestoreBackup: (jsonText: string) => void;
   onRequestClearData: () => void;
   onRequestResetSample: () => void;
@@ -57,6 +62,7 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 export const ReportsView: React.FC<ReportsViewProps> = ({
   state,
   snapshot,
+  onNavigate,
   onRestoreBackup,
   onRequestClearData,
   onRequestResetSample,
@@ -263,6 +269,31 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Quick Wealth & Settings Links for Mobile Navigation */}
+      {onNavigate && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1" aria-label="Wealth sections">
+          {[
+            { id: 'savings' as NavSection, label: 'Savings', icon: PiggyBank },
+            { id: 'investments' as NavSection, label: 'Investments', icon: TrendingUp },
+            { id: 'goals' as NavSection, label: 'Goals', icon: Target },
+            { id: 'currencies' as NavSection, label: 'Currencies', icon: Wallet },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                className="min-h-[40px] px-3.5 py-2 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 text-xs font-bold text-[#0B1F3A] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Icon className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Period Selector */}
       <section className="bg-white border border-slate-200 rounded-3xl p-4 space-y-3">

@@ -255,6 +255,15 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                         {formatMoney(item.amount, item.currency, state.currencies, {
                           hideDecimalsIfWhole: true,
                         })}
+                        {item.currency !== dashCurr && (
+                          <span className="ml-1 text-xs font-semibold text-slate-500">
+                            (
+                            {formatMoney(item.convertedAmount, dashCurr, state.currencies, {
+                              hideDecimalsIfWhole: true,
+                            })}
+                            )
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-slate-500">
                         Principal{' '}
@@ -371,7 +380,7 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
             <CalendarCheck className="w-8 h-8 text-slate-400 mx-auto" />
             <p className="mt-2.5 text-sm font-bold text-[#0B1F3A]">No EMI payments recorded yet</p>
             <p className="text-xs text-slate-600 mt-1">
-              Tap PAY EMI on any active loan above to record your payment.
+              Tap Mark as Paid on any active loan above to record your payment.
             </p>
           </div>
         ) : (
@@ -412,18 +421,27 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                   <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                     <div className="text-left sm:text-right">
                       <p className="font-num text-base font-extrabold text-[#0B1F3A]">
-                        {formatMoney(payment.totalAmount, payment.currency, state.currencies)}
+                        {formatMoney(payment.totalAmount, payment.currency, state.currencies, {
+                          hideDecimalsIfWhole: true,
+                        })}
+                        {payment.currency !== dashCurr && (
+                          <span className="ml-1 text-xs font-semibold text-slate-500">
+                            (
+                            {formatMoney(
+                              convertCurrency(
+                                payment.totalAmount,
+                                payment.currency,
+                                dashCurr,
+                                state.currencies
+                              ),
+                              dashCurr,
+                              state.currencies,
+                              { hideDecimalsIfWhole: true }
+                            )}
+                            )
+                          </span>
+                        )}
                       </p>
-                      {payment.currency !== dashCurr && (
-                        <p className="font-num text-xs text-slate-600">
-                          ≈{' '}
-                          {formatMoney(
-                            convertCurrency(payment.totalAmount, payment.currency, dashCurr, state.currencies),
-                            dashCurr,
-                            state.currencies
-                          )}
-                        </p>
-                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5">

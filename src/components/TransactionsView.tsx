@@ -4,7 +4,9 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Banknote,
+  Building2,
   CalendarCheck,
+  CreditCard,
   History,
   PiggyBank,
   Plus,
@@ -118,6 +120,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             { id: 'income' as NavSection, label: 'Income', icon: Banknote },
             { id: 'expenses' as NavSection, label: 'Expenses', icon: Receipt },
             { id: 'transfers' as NavSection, label: 'Transfers', icon: ArrowLeftRight },
+            { id: 'accounts' as NavSection, label: 'Accounts', icon: Building2 },
+            { id: 'cards' as NavSection, label: 'Cards', icon: CreditCard },
             { id: 'savings' as NavSection, label: 'Savings', icon: PiggyBank },
             { id: 'emi-payments' as NavSection, label: 'EMI Payments', icon: CalendarCheck },
           ].map((item) => {

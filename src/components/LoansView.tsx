@@ -11,7 +11,12 @@ import {
 } from 'lucide-react';
 import { FinanceState, Loan, LoanComputed } from '../types/finance';
 import { convertCurrency, formatMoney } from '../utils/currency';
-import { buildAmortizationSchedule, formatShortMonthLabel, isLoanEmiPaidForMonth } from '../utils/loanMath';
+import {
+  buildAmortizationSchedule,
+  formatShortMonthLabel,
+  isLoanEmiPaidForMonth,
+  round2,
+} from '../utils/loanMath';
 
 interface LoansViewProps {
   state: FinanceState;
@@ -54,17 +59,26 @@ export const LoansView: React.FC<LoansViewProps> = ({
   }, [computedLoans, statusFilter, currencyFilter]);
 
   const totals = useMemo(() => {
-    const outstanding = computedLoans.reduce(
-      (s, l) => s + convertCurrency(l.outstandingBalance, l.currency, dashCurr, state.currencies),
-      0
+    const outstanding = round2(
+      computedLoans.reduce(
+        (s, l) => s + round2(convertCurrency(l.outstandingBalance, l.currency, dashCurr, state.currencies)),
+        0
+      )
     );
-    const totalPaid = computedLoans.reduce(
-      (s, l) => s + convertCurrency(l.totalPaid, l.currency, dashCurr, state.currencies),
-      0
+    const totalPaid = round2(
+      computedLoans.reduce(
+        (s, l) => s + round2(convertCurrency(l.totalPaid, l.currency, dashCurr, state.currencies)),
+        0
+      )
     );
-    const monthlyEmiCommitment = computedLoans
-      .filter((l) => l.status === 'Active')
-      .reduce((s, l) => s + convertCurrency(l.monthlyEmi, l.currency, dashCurr, state.currencies), 0);
+    const monthlyEmiCommitment = round2(
+      computedLoans
+        .filter((l) => l.status === 'Active')
+        .reduce(
+          (s, l) => s + round2(convertCurrency(l.monthlyEmi, l.currency, dashCurr, state.currencies)),
+          0
+        )
+    );
     return { outstanding, totalPaid, monthlyEmiCommitment };
   }, [computedLoans, dashCurr, state.currencies]);
 
@@ -316,6 +330,25 @@ export const LoansView: React.FC<LoansViewProps> = ({
                         {formatMoney(loan.originalAmount, loan.currency, state.currencies, {
                           hideDecimalsIfWhole: true,
                         })}
+                        {loan.currency !== dashCurr && (
+                          <span className="block sm:inline sm:ml-1 text-xs font-semibold text-slate-500">
+                            (
+                            {formatMoney(
+                              round2(
+                                convertCurrency(
+                                  loan.originalAmount,
+                                  loan.currency,
+                                  dashCurr,
+                                  state.currencies
+                                )
+                              ),
+                              dashCurr,
+                              state.currencies,
+                              { hideDecimalsIfWhole: true }
+                            )}
+                            )
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>
@@ -358,6 +391,25 @@ export const LoansView: React.FC<LoansViewProps> = ({
                         {formatMoney(loan.monthlyEmi, loan.currency, state.currencies, {
                           hideDecimalsIfWhole: true,
                         })}
+                        {loan.currency !== dashCurr && (
+                          <span className="block text-[11px] font-semibold text-slate-500">
+                            (
+                            {formatMoney(
+                              round2(
+                                convertCurrency(
+                                  loan.monthlyEmi,
+                                  loan.currency,
+                                  dashCurr,
+                                  state.currencies
+                                )
+                              ),
+                              dashCurr,
+                              state.currencies,
+                              { hideDecimalsIfWhole: true }
+                            )}
+                            )
+                          </span>
+                        )}
                       </p>
                     </div>
                     <div>
@@ -445,7 +497,28 @@ export const LoansView: React.FC<LoansViewProps> = ({
                               </div>
                               <div className="text-right shrink-0">
                                 <p className="font-num font-bold text-[#0B1F3A]">
-                                  {formatMoney(p.totalAmount, p.currency, state.currencies)}
+                                  {formatMoney(p.totalAmount, p.currency, state.currencies, {
+                                    hideDecimalsIfWhole: true,
+                                  })}
+                                  {p.currency !== dashCurr && (
+                                    <span className="block text-[11px] font-semibold text-slate-500">
+                                      (
+                                      {formatMoney(
+                                        round2(
+                                          convertCurrency(
+                                            p.totalAmount,
+                                            p.currency,
+                                            dashCurr,
+                                            state.currencies
+                                          )
+                                        ),
+                                        dashCurr,
+                                        state.currencies,
+                                        { hideDecimalsIfWhole: true }
+                                      )}
+                                      )
+                                    </span>
+                                  )}
                                 </p>
                                 <p className="text-[10px] font-bold text-emerald-700">Paid</p>
                               </div>

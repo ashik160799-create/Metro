@@ -312,7 +312,7 @@ export function formatShortMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   if (!y || !m) return monthKey;
   const date = new Date(y, m - 1, 1);
-  return date.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+  return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
 /**

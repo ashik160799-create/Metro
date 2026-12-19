@@ -4,7 +4,6 @@ import {
   Check,
   Cloud,
   Download,
-  Eye,
   FileSpreadsheet,
   FileText,
   Lock,
@@ -25,7 +24,6 @@ import { CurrencyCode, FinanceState, NotificationPrefs, UserProfile } from '../t
 import { formatMoney } from '../utils/currency';
 import { downloadJsonBackup, exportToExcel, exportToPdf } from '../utils/exportTools';
 import { formatMonthLabel, getBudgetMonthForSalaryDate } from '../utils/loanMath';
-import { PWAInstallButton } from './SecurityAndPwa';
 
 interface ProfileViewProps {
   state: FinanceState;
@@ -42,7 +40,6 @@ interface ProfileViewProps {
   onSaveProfile: (profile: UserProfile, dashboardCurrency: CurrencyCode) => void;
   onAddCategory?: (category: string) => void;
   onDeleteCategory?: (category: string) => void;
-  onPreviewIntro: () => void;
   onRestoreBackup: (jsonText: string) => void;
   onRequestResetSample: () => void;
   onRequestClearData: () => void;
@@ -84,7 +81,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSaveProfile,
   onAddCategory,
   onDeleteCategory,
-  onPreviewIntro,
   onRestoreBackup,
   onRequestResetSample,
   onRequestClearData,
@@ -112,7 +108,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [monthlySavingsGoal, setMonthlySavingsGoal] = useState(
     String(state.profile.monthlySavingsGoal || 0)
   );
-  const [showIntroOnStartup, setShowIntroOnStartup] = useState(state.profile.showIntroOnStartup);
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(state.profile.notificationPrefs);
   const [savedIndicator, setSavedIndicator] = useState(false);
 
@@ -137,7 +132,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setSalaryAccountId(state.profile.salaryAccountId || '');
     setAllocateSalaryToNextMonth(state.profile.allocateSalaryToNextMonth !== false);
     setMonthlySavingsGoal(String(state.profile.monthlySavingsGoal || 0));
-    setShowIntroOnStartup(state.profile.showIntroOnStartup);
     setNotifPrefs(state.profile.notificationPrefs);
   }, [state.profile, state.dashboardCurrency]);
 
@@ -156,7 +150,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         salaryPayDay: payDayNum,
         monthlySavingsGoal: goalNum,
         defaultExpenseCurrency,
-        showIntroOnStartup,
+        showIntroOnStartup: false,
         expectedMonthlySalary: expectedSalNum,
         salaryCurrency,
         salaryAccountId: salaryAccountId || undefined,
@@ -455,22 +449,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showIntroOnStartup}
-                  onChange={(e) => setShowIntroOnStartup(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 rounded"
-                />
-                <span className="text-xs font-semibold text-[#0B1F3A]">
-                  Show welcome screen on startup
-                </span>
-              </label>
-
+            <div className="pt-3 border-t border-slate-100 flex justify-end">
               <button
                 type="submit"
-                className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+                className="w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
               >
                 {savedIndicator ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
                 <span>{savedIndicator ? 'Saved!' : 'Save Settings'}</span>
@@ -665,20 +647,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 Remove PIN Lock
               </button>
             )}
-          </section>
-
-          {/* Install App & Welcome Screen */}
-          <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-2.5">
-            <h2 className="text-base font-bold text-[#0B1F3A]">App &amp; Onboarding</h2>
-            <PWAInstallButton />
-            <button
-              type="button"
-              onClick={onPreviewIntro}
-              className="w-full min-h-[44px] px-4 py-2 rounded-2xl border border-slate-200 hover:bg-slate-50 text-xs sm:text-sm font-bold text-[#0B1F3A] inline-flex items-center justify-center gap-2"
-            >
-              <Eye className="w-4 h-4 text-emerald-700" />
-              <span>View Welcome Screen</span>
-            </button>
           </section>
 
           {/* Exports, Backups & Account Deletion */}

@@ -55,15 +55,15 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
   };
 
   return (
-    <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl px-2.5 py-2 sm:px-4">
-      <div className="relative flex items-center gap-0.5 sm:gap-1" ref={containerRef}>
+    <div className="flex items-center justify-between gap-1.5 sm:gap-2 bg-white border border-slate-200 rounded-2xl px-1.5 py-2 sm:px-4 max-w-full">
+      <div className="relative flex items-center gap-0.5 sm:gap-1 min-w-0 flex-1" ref={containerRef}>
         <button
           type="button"
           onClick={() => onChangeMonth(addMonthsToMonthKey(selectedMonth, -1))}
-          className="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all"
+          className="min-h-[40px] min-w-[34px] sm:min-h-[42px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all shrink-0"
           aria-label="Previous month"
         >
-          <ChevronLeft className="w-5 h-5" />
+          <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
         <button
@@ -71,11 +71,11 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
           onClick={() => setPickerOpen((o) => !o)}
           aria-expanded={pickerOpen}
           aria-label="Choose month and year"
-          className="min-h-[42px] flex items-center gap-2 px-2.5 py-1.5 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer"
+          className="min-h-[40px] sm:min-h-[42px] flex items-center gap-1.5 sm:gap-2 px-1.5 sm:px-2.5 py-1.5 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer min-w-0"
         >
           <Calendar className="w-4 h-4 text-emerald-700 shrink-0" />
-          <div className="text-left">
-            <span className="block text-sm sm:text-base font-bold text-[#0B1F3A] leading-tight whitespace-nowrap">
+          <div className="text-left min-w-0">
+            <span className="block text-[13px] sm:text-base font-bold text-[#0B1F3A] leading-tight whitespace-nowrap truncate">
               {formatMonthLabel(selectedMonth)}
             </span>
             <span className="hidden sm:block text-[11px] text-slate-500 leading-tight">
@@ -83,7 +83,7 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
             </span>
           </div>
           <ChevronDown
-            className={`w-4 h-4 text-slate-500 transition-transform ${
+            className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 shrink-0 transition-transform ${
               pickerOpen ? 'rotate-180' : ''
             }`}
           />
@@ -92,10 +92,10 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
         <button
           type="button"
           onClick={() => onChangeMonth(addMonthsToMonthKey(selectedMonth, 1))}
-          className="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all"
+          className="min-h-[40px] min-w-[34px] sm:min-h-[42px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all shrink-0"
           aria-label="Next month"
         >
-          <ChevronRight className="w-5 h-5" />
+          <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
         {pickerOpen && (
@@ -125,18 +125,29 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
             <div className="grid grid-cols-3 gap-1.5">
               {SHORT_MONTHS.map((label, idx) => {
                 const isSelected = viewYear === selectedYear && idx === selectedMonthIndex;
+                const now = new Date();
+                const isCurrentMonth = viewYear === now.getFullYear() && idx === now.getMonth();
                 return (
                   <button
                     key={label}
                     type="button"
                     onClick={() => selectMonthYear(viewYear, idx)}
-                    className={`min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                    className={`min-h-[44px] rounded-xl flex flex-col items-center justify-center leading-tight transition-colors ${
                       isSelected
                         ? 'bg-emerald-600 text-white'
-                        : 'text-[#0B1F3A] hover:bg-slate-100'
+                        : isCurrentMonth
+                          ? 'bg-emerald-50 text-[#0B1F3A] ring-1 ring-emerald-300 hover:bg-emerald-100/70'
+                          : 'text-[#0B1F3A] hover:bg-slate-100'
                     }`}
                   >
-                    {label}
+                    <span className="text-xs font-bold">{label}</span>
+                    <span
+                      className={`text-[10px] font-num ${
+                        isSelected ? 'text-emerald-100' : 'text-slate-400'
+                      }`}
+                    >
+                      {viewYear}
+                    </span>
                   </button>
                 );
               })}
@@ -149,11 +160,11 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
         value={dashboardCurrency}
         onChange={(e) => onChangeCurrency(e.target.value)}
         aria-label="Main display currency"
-        className="min-h-[42px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-bold text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600 cursor-pointer shrink-0"
+        className="min-h-[40px] sm:min-h-[42px] px-2 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-bold text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600 cursor-pointer shrink-0 max-w-[92px] sm:max-w-none"
       >
         {currencies.map((c) => (
           <option key={c.code} value={c.code}>
-            {c.code} ({c.symbol})
+            {c.symbol && c.symbol !== c.code ? `${c.code} (${c.symbol})` : c.code}
           </option>
         ))}
       </select>

@@ -1467,8 +1467,7 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 space-y-2">
-          <PWAInstallButton />
+        <div className="p-3 border-t border-slate-100">
           <button
             type="button"
             onClick={() => setActiveNav('profile')}
@@ -1803,6 +1802,7 @@ export default function App() {
             <ReportsView
               state={state}
               snapshot={snapshot}
+              onNavigate={setActiveNav}
               onRestoreBackup={handleRestoreBackup}
               onRequestClearData={handleRequestClearData}
               onRequestResetSample={handleRequestResetSample}
@@ -1839,10 +1839,6 @@ export default function App() {
                   expenseCategories: prev.expenseCategories.filter((c) => c !== cat),
                 }));
                 showToast(`Removed category "${cat}".`);
-              }}
-              onPreviewIntro={() => {
-                setIntroIsPreview(true);
-                setShowIntro(true);
               }}
               onRestoreBackup={handleRestoreBackup}
               onRequestResetSample={handleRequestResetSample}
