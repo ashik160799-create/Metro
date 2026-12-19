@@ -4,7 +4,7 @@ import autoTable from 'jspdf-autotable';
 import { FinanceState } from '../types/finance';
 import { convertCurrency, formatMoney } from './currency';
 import { computeFinancialSnapshot } from './financeEngine';
-import { formatMonthLabel } from './loanMath';
+import { formatMonthLabel, getTodayDateString } from './loanMath';
 
 function escapeCsvCell(val: unknown): string {
   const str = String(val ?? '');
@@ -14,9 +14,15 @@ function escapeCsvCell(val: unknown): string {
   return str;
 }
 
-export function exportTransactionsToCsv(state: FinanceState, dateFrom?: string, dateTo?: string): void {
+export function exportTransactionsToCsv(
+  state: FinanceState,
+  dateFrom?: string,
+  dateTo?: string,
+  budgetMonthKey?: string
+): void {
   const snap = computeFinancialSnapshot(state);
   const rows = snap.unifiedTransactions.filter((t) => {
+    if (budgetMonthKey) return t.monthKey === budgetMonthKey;
     if (dateFrom && t.date < dateFrom) return false;
     if (dateTo && t.date > dateTo) return false;
     return true;
@@ -190,9 +196,7 @@ export function exportToPdf(state: FinanceState): void {
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.text(
-    `Period: ${formatMonthLabel(state.selectedMonth)}  |  Display Currency: ${dashCurr}  |  Generated: ${new Date()
-      .toISOString()
-      .slice(0, 10)}`,
+    `Period: ${formatMonthLabel(state.selectedMonth)}  |  Display Currency: ${dashCurr}  |  Generated: ${getTodayDateString()}`,
     40,
     56
   );

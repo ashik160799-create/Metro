@@ -1445,6 +1445,7 @@ export default function App() {
               state={state}
               snapshot={snapshot}
               onNavigate={setActiveNav}
+              onSelectMonth={(mk) => setState((prev) => ({ ...prev, selectedMonth: mk }))}
               onPayEmi={(loan, targetBillingMonth) => {
                 setEditingEmiPayment(null);
                 setPayEmiDefaultMonth(targetBillingMonth || state.selectedMonth);

@@ -38,6 +38,7 @@ interface DashboardViewProps {
   state: FinanceState;
   snapshot: FinancialSnapshot;
   onNavigate: (nav: NavSection) => void;
+  onSelectMonth?: (monthKey: string) => void;
   onPayEmi: (loan: LoanComputed, targetBillingMonth?: string) => void;
   onMarkSalaryReceived?: (entry: UpcomingSalary) => void;
   onQuickAddIncome: () => void;
@@ -60,6 +61,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   state,
   snapshot,
   onNavigate,
+  onSelectMonth,
   onPayEmi,
   onMarkSalaryReceived,
   onQuickAddIncome,
@@ -254,7 +256,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               hideDecimalsIfWhole: true,
             })}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">{shortMonth} salary &amp; extra</p>
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {snapshot.totalMonthIncome === 0 && snapshot.dataPresence.latestIncomeMonth
+              ? `${formatShortMonthLabel(snapshot.dataPresence.latestIncomeMonth)}: ${formatMoney(
+                  snapshot.dataPresence.latestIncomeAmount,
+                  dashCurr,
+                  state.currencies,
+                  { hideDecimalsIfWhole: true }
+                )}`
+              : `${shortMonth} salary & extra`}
+          </p>
         </button>
 
         {/* B. Total Expenses */}
@@ -272,7 +283,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               hideDecimalsIfWhole: true,
             })}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Incl. card spends &amp; EMIs</p>
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {snapshot.totalMonthExpenses === 0 && snapshot.dataPresence.latestExpenseMonth
+              ? `${formatShortMonthLabel(snapshot.dataPresence.latestExpenseMonth)}: ${formatMoney(
+                  snapshot.dataPresence.latestExpenseAmount,
+                  dashCurr,
+                  state.currencies,
+                  { hideDecimalsIfWhole: true }
+                )}`
+              : 'Incl. card spends & EMIs'}
+          </p>
         </button>
 
         {/* C. Total Savings */}
@@ -460,9 +480,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             />
           </div>
           <p className="font-num text-lg sm:text-xl font-bold text-[#0B1F3A] mt-1.5 truncate">
-            {formatMoney(snapshot.upcomingEmiThisMonth, dashCurr, state.currencies, {
-              hideDecimalsIfWhole: true,
-            })}
+            {formatMoney(
+              snapshot.overdueEmiCount > 0 ? snapshot.totalUnpaidEmiAmount : snapshot.upcomingEmiThisMonth,
+              dashCurr,
+              state.currencies,
+              {
+                hideDecimalsIfWhole: true,
+              }
+            )}
           </p>
           <p
             className={`text-[11px] mt-0.5 truncate ${
@@ -470,7 +495,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             }`}
           >
             {snapshot.overdueEmiCount > 0
-              ? `${snapshot.overdueEmiCount} overdue · ${snapshot.totalRemainingInstallments} EMIs left`
+              ? `${snapshot.overdueEmiCount} overdue · ${snapshot.nextEmiDueDate ? `Next ${snapshot.nextEmiDueDate}` : `${snapshot.totalRemainingInstallments} left`}`
+              : snapshot.upcomingEmiThisMonth === 0 && snapshot.nextEmiDueDate && snapshot.nextEmiMonthTotal > 0
+              ? `${formatMoney(snapshot.nextEmiMonthTotal, dashCurr, state.currencies, {
+                  hideDecimalsIfWhole: true,
+                })} on ${snapshot.nextEmiDueDate}`
               : snapshot.nextEmiDueDate
               ? `Next due ${snapshot.nextEmiDueDate}`
               : 'All settled'}
@@ -508,7 +537,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               }`}
             >
               {nextSal.status === 'pending' && nextSal.expectedDate
-                ? `${nextSal.expectedDate}${nextSal.budgetMonth ? ` → ${formatShortMonthLabel(nextSal.budgetMonth)}` : ''}`
+                ? `${nextSal.expectedDate}${nextSal.budgetMonth ? ` → ${formatShortMonthLabel(nextSal.budgetMonth)}` : ''}${
+                    nextSal.source === 'recurring' || nextSal.source === 'latest' ? ' (Est.)' : ''
+                  }`
                 : nextSal.status === 'received'
                 ? 'Received'
                 : 'Set in Profile'}
@@ -564,6 +595,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </button>
       </section>
+
+      {snapshot.totalMonthIncome === 0 &&
+        snapshot.totalMonthExpenses === 0 &&
+        snapshot.upcomingEmiThisMonth === 0 &&
+        snapshot.dataPresence.otherMonthsWithData.length > 0 && (
+          <section className="rounded-3xl border border-slate-200 bg-white px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+            <div className="min-w-0">
+              <p className="font-bold text-[#0B1F3A]">
+                No entries dated in {monthLabel}
+              </p>
+              <p className="text-slate-600 mt-0.5">
+                Your saved salary, expenses, or upcoming EMIs are recorded in another month.
+              </p>
+            </div>
+            {onSelectMonth && (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                {snapshot.dataPresence.otherMonthsWithData.slice(-3).map((mk) => (
+                  <button
+                    key={mk}
+                    type="button"
+                    onClick={() => onSelectMonth(mk)}
+                    className="px-3 py-1.5 rounded-xl bg-[#0B1F3A] text-white font-semibold hover:bg-[#133159] transition-colors"
+                  >
+                    View {formatShortMonthLabel(mk)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
       {(mb.exceedsBudget || mb.exceedsAvailableCash) && (
         <section

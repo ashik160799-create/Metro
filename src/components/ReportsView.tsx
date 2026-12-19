@@ -224,7 +224,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => exportTransactionsToCsv(state, range.from, range.to)}
+            onClick={() =>
+              exportTransactionsToCsv(
+                state,
+                range.from,
+                range.to,
+                period === 'monthly' ? state.selectedMonth : undefined
+              )
+            }
             className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-[#0B1F3A] text-xs font-bold inline-flex items-center gap-1.5"
           >
             <Table className="w-4 h-4 text-emerald-700" />
