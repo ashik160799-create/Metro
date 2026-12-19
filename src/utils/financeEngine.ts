@@ -4,14 +4,27 @@ import {
   CreditCardComputed,
   CurrencyCode,
   CurrencyInfo,
+  EmiScheduleItem,
   FinanceState,
   LoanComputed,
   SavingsGoalComputed,
   UnifiedTransaction,
+  UpcomingSalary,
 } from '../types/finance';
 import { convertCurrency } from './currency';
 import { addMoney, clampZero, mulRate, percentOf, roundMoney, subMoney, sumMoney } from './decimal';
-import { computeLoanState } from './loanMath';
+import {
+  addMonthsToMonthKey,
+  calculateNextEmiSplit,
+  computeLoanState,
+  formatShortMonthLabel,
+  getDueDateForMonth,
+  getMonthKeyFromDate,
+  getOverdueInstallmentsForLoan,
+  getScheduledEmiForMonth,
+  getTodayDateString,
+  isLoanEmiPaidForMonth,
+} from './loanMath';
 
 /**
  * Convert an amount into the target dashboard currency using exact decimal math.
@@ -397,6 +410,40 @@ export function buildUnifiedTransactions(state: FinanceState): UnifiedTransactio
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
+export interface SalaryComparisonSnapshot {
+  expectedSalary: number;
+  expectedSalaryStatus: 'pending' | 'received' | 'unset';
+  expectedSalaryDate: string | null;
+  expectedSalaryRecord: UpcomingSalary | null;
+  salaryReceived: number;
+  additionalIncome: number;
+  familyTransfers: number;
+  roomExpenses: number;
+  foodExpenses: number;
+  otherExpenses: number;
+  totalMonthlyExpenses: number; // Actual non-EMI expenses (family + room + food + other)
+  plannedExpenses: number; // Respects active monthly budgets if higher than actuals
+  upcomingEmi: number;
+  paidEmi: number;
+  totalEmi: number; // Paid + Upcoming for selectedMonth (each loan counted once)
+  totalOutflowPlanned: number; // plannedExpenses + totalEmi
+  remainingSalary: number; // Expected Salary + Additional Income - Planned Expenses - Total EMI
+  isExceedingSalary: boolean;
+  deficitAmount: number;
+}
+
+export interface ForecastMonth {
+  monthKey: string;
+  label: string;
+  expectedSalary: number;
+  salarySource: 'scheduled' | 'recurring' | 'latest' | 'none';
+  plannedExpenses: number;
+  expenseSource: 'budget' | 'recurring' | 'current' | 'none';
+  upcomingEmi: number;
+  totalPayments: number;
+  expectedRemainingBalance: number;
+}
+
 export interface FinancialSnapshot {
   computedAccounts: BankAccountComputed[];
   computedLoans: LoanComputed[];
@@ -409,10 +456,26 @@ export interface FinancialSnapshot {
   totalMonthIncome: number;
   directExpensesMonth: number;
   ccPurchasesMonth: number;
-  totalMonthExpenses: number; // Direct expenses + CC purchases + EMI paid (excludes CC bill payment!)
+  totalMonthExpenses: number; // Direct non-EMI expenses + CC purchases + EMI paid (never double-counted!)
   totalMonthEmiPaid: number;
   totalMonthSavingsAdded: number;
   remainingMonthMoney: number;
+  // Enhanced Loan & EMI metrics
+  totalEmiPaidAllTime: number;
+  upcomingEmiThisMonth: number;
+  upcomingEmiCountThisMonth: number;
+  totalMonthEmiCommitment: number;
+  overdueEmiTotal: number;
+  overdueEmiCount: number;
+  overdueEmiItems: EmiScheduleItem[];
+  selectedMonthEmiSchedule: EmiScheduleItem[];
+  nextEmiDueDate: string | null;
+  nextEmiLoanName: string | null;
+  totalRemainingInstallments: number;
+  // Salary vs Expenses vs EMI & Expected Salary
+  salaryComparison: SalaryComparisonSnapshot;
+  // 3-Month Forecast
+  monthlyForecast: ForecastMonth[];
   // All-time / position summary
   totalBankBalance: number;
   availableBalance: number;
@@ -431,12 +494,27 @@ export interface FinancialSnapshot {
   alerts: AppAlert[];
 }
 
+function classifyExpenseBucket(category: string): 'family' | 'room' | 'food' | 'other' {
+  const c = (category || '').toLowerCase();
+  if (c.includes('family') || c.includes('remit') || c.includes('parent') || c.includes('home transfer')) {
+    return 'family';
+  }
+  if (c.includes('room') || c.includes('rent') || c.includes('housing') || c.includes('accommodation')) {
+    return 'room';
+  }
+  if (c.includes('food') || c.includes('grocer') || c.includes('dining') || c.includes('meal')) {
+    return 'food';
+  }
+  return 'other';
+}
+
 export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot {
   const dashCurr = state.dashboardCurrency;
   const monthKey = state.selectedMonth;
+  const todayStr = getTodayDateString();
 
   const computedAccounts = computeBankAccounts(state);
-  const computedLoans = state.loans.map((l) => computeLoanState(l, state.emiPayments));
+  const computedLoans = state.loans.map((l) => computeLoanState(l, state.emiPayments, monthKey, todayStr));
   const computedCards = computeCreditCards(state);
   const computedSavings = computeSavingsGoals(state);
   const unifiedTransactions = buildUnifiedTransactions(state);
@@ -472,7 +550,26 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
   const totalMonthIncome = addMoney(monthlySalary, additionalIncome);
 
   // Monthly Expenses (Direct Expenses + Credit Card Purchases; NEVER Credit Card Bill Payments!)
-  const monthExpenses = state.expenses.filter((e) => e.monthKey === monthKey);
+  const monthExpensesAll = state.expenses.filter((e) => e.monthKey === monthKey);
+  const monthEmis = state.emiPayments.filter((p) => p.billingMonth === monthKey);
+  const totalMonthEmiPaid = sumMoney(
+    monthEmis.map((p) =>
+      convertWithHistoricalLock(
+        p.totalAmount,
+        p.currency,
+        dashCurr,
+        state.currencies,
+        p.exchangeRateToBase
+      )
+    )
+  );
+
+  // Guard against double-counting: exclude manual 'Loan EMI' expense entries when EMI payments exist
+  const monthExpenses =
+    totalMonthEmiPaid > 0
+      ? monthExpensesAll.filter((e) => e.category.toLowerCase() !== 'loan emi')
+      : monthExpensesAll;
+
   const directExpensesMonth = sumMoney(
     monthExpenses.map((e) =>
       convertWithHistoricalLock(
@@ -496,19 +593,6 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
         dashCurr,
         state.currencies,
         t.exchangeRateToBase
-      )
-    )
-  );
-
-  const monthEmis = state.emiPayments.filter((p) => p.billingMonth === monthKey);
-  const totalMonthEmiPaid = sumMoney(
-    monthEmis.map((p) =>
-      convertWithHistoricalLock(
-        p.totalAmount,
-        p.currency,
-        dashCurr,
-        state.currencies,
-        p.exchangeRateToBase
       )
     )
   );
@@ -573,6 +657,366 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
       pct: percentOf(amount, totalMonthExpenses),
     }))
     .sort((a, b) => b.amount - a.amount);
+
+  // Loan & EMI Schedule Analytics (selectedMonth + overdue across past unpaid months)
+  const totalEmiPaidAllTime = sumMoney(
+    computedLoans.map((l) =>
+      roundMoney(convertCurrency(l.totalPaid, l.currency, dashCurr, state.currencies))
+    )
+  );
+
+  const selectedMonthEmiSchedule: EmiScheduleItem[] = [];
+  for (const loan of computedLoans) {
+    if (loan.status !== 'Active') {
+      const paidClosed = isLoanEmiPaidForMonth(loan.id, monthKey, state.emiPayments);
+      if (paidClosed) {
+        selectedMonthEmiSchedule.push({
+          id: `emi-sched-${loan.id}-${monthKey}`,
+          loanId: loan.id,
+          loanName: loan.name,
+          lender: loan.lender,
+          currency: loan.currency,
+          billingMonth: monthKey,
+          dueDate: getDueDateForMonth(monthKey, loan.emiDueDay),
+          installmentNumber: paidClosed.installmentNumber,
+          amount: paidClosed.totalAmount,
+          principalComponent: paidClosed.principalComponent,
+          interestComponent: paidClosed.interestComponent,
+          convertedAmount: convertWithHistoricalLock(
+            paidClosed.totalAmount,
+            paidClosed.currency,
+            dashCurr,
+            state.currencies,
+            paidClosed.exchangeRateToBase
+          ),
+          status: 'Paid',
+          paidPayment: paidClosed,
+        });
+      }
+      continue;
+    }
+
+    const paidRecord = isLoanEmiPaidForMonth(loan.id, monthKey, state.emiPayments);
+    const dueDate = getDueDateForMonth(monthKey, loan.emiDueDay);
+    if (paidRecord) {
+      selectedMonthEmiSchedule.push({
+        id: `emi-sched-${loan.id}-${monthKey}`,
+        loanId: loan.id,
+        loanName: loan.name,
+        lender: loan.lender,
+        currency: loan.currency,
+        billingMonth: monthKey,
+        dueDate,
+        installmentNumber: paidRecord.installmentNumber,
+        amount: paidRecord.totalAmount,
+        principalComponent: paidRecord.principalComponent,
+        interestComponent: paidRecord.interestComponent,
+        convertedAmount: convertWithHistoricalLock(
+          paidRecord.totalAmount,
+          paidRecord.currency,
+          dashCurr,
+          state.currencies,
+          paidRecord.exchangeRateToBase
+        ),
+        status: 'Paid',
+        paidPayment: paidRecord,
+      });
+    } else {
+      // Only treat as due in selectedMonth if month >= loan start month
+      const loanStartMonth = getMonthKeyFromDate(loan.emiStartDate);
+      if (monthKey >= loanStartMonth) {
+        const split = calculateNextEmiSplit(loan.outstandingBalance, loan.interestRate, loan.monthlyEmi);
+        const emiStatus: EmiScheduleItem['status'] =
+          dueDate === todayStr ? 'Due Today' : dueDate < todayStr ? 'Overdue' : 'Upcoming';
+        selectedMonthEmiSchedule.push({
+          id: `emi-sched-${loan.id}-${monthKey}`,
+          loanId: loan.id,
+          loanName: loan.name,
+          lender: loan.lender,
+          currency: loan.currency,
+          billingMonth: monthKey,
+          dueDate,
+          installmentNumber: loan.nextInstallmentNumber,
+          amount: split.totalAmount,
+          principalComponent: split.principalComponent,
+          interestComponent: split.interestComponent,
+          convertedAmount: roundMoney(
+            convertCurrency(split.totalAmount, loan.currency, dashCurr, state.currencies)
+          ),
+          status: emiStatus,
+        });
+      }
+    }
+  }
+  selectedMonthEmiSchedule.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const unpaidSelectedMonth = selectedMonthEmiSchedule.filter((item) => item.status !== 'Paid');
+  const upcomingEmiThisMonth = sumMoney(unpaidSelectedMonth.map((item) => item.convertedAmount));
+  const upcomingEmiCountThisMonth = unpaidSelectedMonth.length;
+  const totalMonthEmiCommitment = addMoney(totalMonthEmiPaid, upcomingEmiThisMonth);
+
+  const overdueEmiItems: EmiScheduleItem[] = [];
+  for (const loan of computedLoans) {
+    if (loan.status !== 'Active') continue;
+    const overdueList = getOverdueInstallmentsForLoan(loan, state.emiPayments, todayStr);
+    for (const ov of overdueList) {
+      overdueEmiItems.push({
+        id: `emi-ov-${loan.id}-${ov.billingMonth}`,
+        loanId: loan.id,
+        loanName: loan.name,
+        lender: loan.lender,
+        currency: loan.currency,
+        billingMonth: ov.billingMonth,
+        dueDate: ov.dueDate,
+        installmentNumber: ov.installmentNumber,
+        amount: ov.amount,
+        principalComponent: ov.principal,
+        interestComponent: ov.interest,
+        convertedAmount: roundMoney(convertCurrency(ov.amount, loan.currency, dashCurr, state.currencies)),
+        status: 'Overdue',
+      });
+    }
+  }
+  overdueEmiItems.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const overdueEmiTotal = sumMoney(overdueEmiItems.map((i) => i.convertedAmount));
+  const overdueEmiCount = overdueEmiItems.length;
+
+  // Next EMI Due Date across all active loans
+  const activeLoansWithNext = computedLoans
+    .filter((l) => l.status === 'Active' && l.nextEmiDueDate)
+    .sort((a, b) => (a.nextEmiDueDate || '').localeCompare(b.nextEmiDueDate || ''));
+  const nextEmiDueDate = activeLoansWithNext[0]?.nextEmiDueDate ?? null;
+  const nextEmiLoanName = activeLoansWithNext[0]?.name ?? null;
+
+  const totalRemainingInstallments = computedLoans
+    .filter((l) => l.status === 'Active')
+    .reduce((sum, l) => sum + l.emisRemaining, 0);
+
+  // Salary vs Expenses vs EMI Comparison (always excludes 'Loan EMI' from non-EMI buckets so zero double-count!)
+  const monthUpcomingSalaries = (state.upcomingSalaries || []).filter((s) => s.monthKey === monthKey);
+  const expectedSalaryRecord =
+    monthUpcomingSalaries.find((s) => s.status === 'pending') || monthUpcomingSalaries[0] || null;
+  const expectedSalaryFromRecords = sumMoney(
+    monthUpcomingSalaries.map((s) =>
+      roundMoney(convertCurrency(s.amount, s.currency, dashCurr, state.currencies))
+    )
+  );
+  const expectedSalary =
+    monthUpcomingSalaries.length > 0 ? expectedSalaryFromRecords : monthlySalary;
+  const expectedSalaryStatus: 'pending' | 'received' | 'unset' =
+    monthUpcomingSalaries.length > 0
+      ? monthUpcomingSalaries.every((s) => s.status === 'received')
+        ? 'received'
+        : 'pending'
+      : monthlySalary > 0
+      ? 'received'
+      : 'unset';
+  const expectedSalaryDate = expectedSalaryRecord?.expectedDate ?? null;
+
+  let familyTransfers = 0;
+  let roomExpenses = 0;
+  let foodExpenses = 0;
+  let otherExpenses = 0;
+  const nonEmiActualByCat = new Map<string, number>();
+
+  for (const e of monthExpensesAll) {
+    if (e.category.toLowerCase() === 'loan emi') continue;
+    const val = convertWithHistoricalLock(
+      e.amount,
+      e.currency,
+      dashCurr,
+      state.currencies,
+      e.exchangeRateToBase
+    );
+    nonEmiActualByCat.set(e.category, addMoney(nonEmiActualByCat.get(e.category) || 0, val));
+    const bucket = classifyExpenseBucket(e.category);
+    if (bucket === 'family') familyTransfers = addMoney(familyTransfers, val);
+    else if (bucket === 'room') roomExpenses = addMoney(roomExpenses, val);
+    else if (bucket === 'food') foodExpenses = addMoney(foodExpenses, val);
+    else otherExpenses = addMoney(otherExpenses, val);
+  }
+  for (const t of monthCcPurchases) {
+    if ((t.category || '').toLowerCase() === 'loan emi') continue;
+    const val = convertWithHistoricalLock(
+      t.amount,
+      t.currency,
+      dashCurr,
+      state.currencies,
+      t.exchangeRateToBase
+    );
+    const cat = t.category || 'Credit Card';
+    nonEmiActualByCat.set(cat, addMoney(nonEmiActualByCat.get(cat) || 0, val));
+    const bucket = classifyExpenseBucket(cat);
+    if (bucket === 'family') familyTransfers = addMoney(familyTransfers, val);
+    else if (bucket === 'room') roomExpenses = addMoney(roomExpenses, val);
+    else if (bucket === 'food') foodExpenses = addMoney(foodExpenses, val);
+    else otherExpenses = addMoney(otherExpenses, val);
+  }
+  const totalMonthlyExpenses = addMoney(
+    addMoney(familyTransfers, roomExpenses),
+    addMoney(foodExpenses, otherExpenses)
+  );
+
+  // Planned expenses respect active monthly budgets (if a budget exceeds actual spend in that category)
+  let plannedExpenses = totalMonthlyExpenses;
+  const monthBudgetsNonEmi = state.budgets.filter(
+    (b) => b.monthKey === monthKey && b.category.toLowerCase() !== 'loan emi'
+  );
+  if (monthBudgetsNonEmi.length > 0) {
+    for (const b of monthBudgetsNonEmi) {
+      const limitDash = roundMoney(convertCurrency(b.limitAmount, b.currency, dashCurr, state.currencies));
+      const actualCat = nonEmiActualByCat.get(b.category) || 0;
+      if (limitDash > actualCat) {
+        plannedExpenses = addMoney(plannedExpenses, subMoney(limitDash, actualCat));
+      }
+    }
+  }
+
+  const totalOutflowPlanned = addMoney(plannedExpenses, totalMonthEmiCommitment);
+  const totalPlannedIncome = addMoney(expectedSalary, additionalIncome);
+  const remainingSalary = subMoney(totalPlannedIncome, totalOutflowPlanned);
+  const isExceedingSalary = remainingSalary < 0;
+  const deficitAmount = isExceedingSalary ? Math.abs(remainingSalary) : 0;
+
+  const salaryComparison: SalaryComparisonSnapshot = {
+    expectedSalary,
+    expectedSalaryStatus,
+    expectedSalaryDate,
+    expectedSalaryRecord,
+    salaryReceived: monthlySalary,
+    additionalIncome,
+    familyTransfers,
+    roomExpenses,
+    foodExpenses,
+    otherExpenses,
+    totalMonthlyExpenses,
+    plannedExpenses,
+    upcomingEmi: upcomingEmiThisMonth,
+    paidEmi: totalMonthEmiPaid,
+    totalEmi: totalMonthEmiCommitment,
+    totalOutflowPlanned,
+    remainingSalary,
+    isExceedingSalary,
+    deficitAmount,
+  };
+
+  // 3-Month Forecast (next 3 months after selectedMonth)
+  const recurringSalaryEntries = state.incomes
+    .filter((i) => i.type === 'salary' && i.isRecurring)
+    .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate));
+  const latestSalaryEntry = state.incomes
+    .filter((i) => i.type === 'salary')
+    .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate))[0];
+  const latestUpcomingSalary = [...(state.upcomingSalaries || [])].sort((a, b) =>
+    b.expectedDate.localeCompare(a.expectedDate)
+  )[0];
+
+  const recurringNonEmiExpensesMap = new Map<string, number>();
+  // Deduplicate recurring expenses by description + category keeping latest entry
+  const seenRecurring = new Set<string>();
+  const sortedExpenses = [...state.expenses]
+    .filter((e) => e.isRecurring && e.category.toLowerCase() !== 'loan emi')
+    .sort((a, b) => b.date.localeCompare(a.date));
+  for (const exp of sortedExpenses) {
+    const key = `${exp.category.toLowerCase()}::${exp.description.toLowerCase().trim()}`;
+    if (seenRecurring.has(key)) continue;
+    seenRecurring.add(key);
+    const val = roundMoney(convertCurrency(exp.amount, exp.currency, dashCurr, state.currencies));
+    recurringNonEmiExpensesMap.set(exp.category, addMoney(recurringNonEmiExpensesMap.get(exp.category) || 0, val));
+  }
+  const recurringExpensesTotal = sumMoney(Array.from(recurringNonEmiExpensesMap.values()));
+
+  const monthlyForecast: ForecastMonth[] = [1, 2, 3].map((offset) => {
+    const fk = addMonthsToMonthKey(monthKey, offset);
+    const label = formatShortMonthLabel(fk);
+
+    // Expected salary for forecast month
+    const scheduledForMonth = (state.upcomingSalaries || []).filter((s) => s.monthKey === fk);
+    let fSalary = 0;
+    let salarySource: ForecastMonth['salarySource'] = 'none';
+    if (scheduledForMonth.length > 0) {
+      fSalary = sumMoney(
+        scheduledForMonth.map((s) =>
+          roundMoney(convertCurrency(s.amount, s.currency, dashCurr, state.currencies))
+        )
+      );
+      salarySource = 'scheduled';
+    } else if (recurringSalaryEntries.length > 0) {
+      const latestMk = recurringSalaryEntries[0].monthKey;
+      fSalary = sumMoney(
+        recurringSalaryEntries
+          .filter((i) => i.monthKey === latestMk)
+          .map((i) => roundMoney(convertCurrency(i.totalAmount, i.currency, dashCurr, state.currencies)))
+      );
+      salarySource = 'recurring';
+    } else if (latestUpcomingSalary) {
+      fSalary = roundMoney(
+        convertCurrency(latestUpcomingSalary.amount, latestUpcomingSalary.currency, dashCurr, state.currencies)
+      );
+      salarySource = 'latest';
+    } else if (latestSalaryEntry) {
+      fSalary = roundMoney(
+        convertCurrency(latestSalaryEntry.totalAmount, latestSalaryEntry.currency, dashCurr, state.currencies)
+      );
+      salarySource = 'latest';
+    }
+
+    // Planned expenses for forecast month
+    const fkBudgets = state.budgets.filter(
+      (b) => b.monthKey === fk && b.category.toLowerCase() !== 'loan emi'
+    );
+    let fExpenses = 0;
+    let expenseSource: ForecastMonth['expenseSource'] = 'none';
+    if (fkBudgets.length > 0) {
+      fExpenses = sumMoney(
+        fkBudgets.map((b) =>
+          roundMoney(convertCurrency(b.limitAmount, b.currency, dashCurr, state.currencies))
+        )
+      );
+      // Add recurring expenses from categories not already covered by a budget
+      const budgetedCats = new Set(fkBudgets.map((b) => b.category.toLowerCase()));
+      for (const [cat, amt] of recurringNonEmiExpensesMap.entries()) {
+        if (!budgetedCats.has(cat.toLowerCase())) {
+          fExpenses = addMoney(fExpenses, amt);
+        }
+      }
+      expenseSource = 'budget';
+    } else if (recurringExpensesTotal > 0) {
+      fExpenses = recurringExpensesTotal;
+      expenseSource = 'recurring';
+    } else if (totalMonthlyExpenses > 0) {
+      fExpenses = totalMonthlyExpenses;
+      expenseSource = 'current';
+    }
+
+    // Upcoming EMI for forecast month directly from each active loan's amortization schedule
+    let fEmi = 0;
+    for (const loan of computedLoans) {
+      if (loan.status !== 'Active') continue;
+      const row = getScheduledEmiForMonth(loan, state.emiPayments, fk);
+      if (row && row.status !== 'Paid' && row.status !== 'Recorded') {
+        fEmi = addMoney(
+          fEmi,
+          roundMoney(convertCurrency(row.emi, loan.currency, dashCurr, state.currencies))
+        );
+      }
+    }
+
+    const totalPayments = addMoney(fExpenses, fEmi);
+    const expectedRemainingBalance = subMoney(fSalary, totalPayments);
+
+    return {
+      monthKey: fk,
+      label,
+      expectedSalary: fSalary,
+      salarySource,
+      plannedExpenses: fExpenses,
+      expenseSource,
+      upcomingEmi: fEmi,
+      totalPayments,
+      expectedRemainingBalance,
+    };
+  });
 
   // Position Totals: Bank Accounts, Savings, Investments, Loans, Credit Cards, Net Worth
   const totalBankBalance = sumMoney(computedAccounts.map((a) => a.convertedBalance));
@@ -644,34 +1088,37 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
   // Notifications & Alerts
   const alerts: AppAlert[] = [];
   const prefs = state.profile.notificationPrefs;
-  const todayDay = new Date().getDate();
 
-  // Upcoming / Overdue Loan EMIs
-  for (const loan of computedLoans) {
-    if (loan.status !== 'Active') continue;
-    const paidThisMonth = state.emiPayments.some(
-      (p) => p.loanId === loan.id && p.billingMonth === monthKey
-    );
-    if (!paidThisMonth) {
-      if (prefs.overdueEmi && loan.emiDueDay < todayDay) {
-        alerts.push({
-          id: `emi-overdue-${loan.id}-${monthKey}`,
-          type: 'emi_overdue',
-          severity: 'danger',
-          title: `EMI Overdue: ${loan.name}`,
-          detail: `Due on day ${loan.emiDueDay} (${loan.currency} ${loan.monthlyEmi.toLocaleString()})`,
-          date: `${monthKey}-${String(loan.emiDueDay).padStart(2, '0')}`,
-        });
-      } else if (prefs.upcomingEmi) {
-        alerts.push({
-          id: `emi-due-${loan.id}-${monthKey}`,
-          type: 'emi_due',
-          severity: 'warning',
-          title: `Upcoming EMI: ${loan.name}`,
-          detail: `Due on day ${loan.emiDueDay} · ${loan.currency} ${loan.monthlyEmi.toLocaleString()}`,
-          date: `${monthKey}-${String(loan.emiDueDay).padStart(2, '0')}`,
-        });
-      }
+  // Upcoming / Due Today / Overdue Loan EMIs
+  for (const item of selectedMonthEmiSchedule) {
+    if (item.status === 'Paid') continue;
+    if (prefs.overdueEmi && item.status === 'Overdue') {
+      alerts.push({
+        id: `emi-overdue-${item.loanId}-${item.billingMonth}`,
+        type: 'emi_overdue',
+        severity: 'danger',
+        title: `EMI Overdue: ${item.loanName}`,
+        detail: `Due ${item.dueDate} (${item.currency} ${item.amount.toLocaleString()})`,
+        date: item.dueDate,
+      });
+    } else if (prefs.upcomingEmi && item.status === 'Due Today') {
+      alerts.push({
+        id: `emi-today-${item.loanId}-${item.billingMonth}`,
+        type: 'emi_due',
+        severity: 'warning',
+        title: `EMI Due Today: ${item.loanName}`,
+        detail: `Due today · ${item.currency} ${item.amount.toLocaleString()}`,
+        date: item.dueDate,
+      });
+    } else if (prefs.upcomingEmi) {
+      alerts.push({
+        id: `emi-due-${item.loanId}-${item.billingMonth}`,
+        type: 'emi_due',
+        severity: 'warning',
+        title: `Upcoming EMI: ${item.loanName}`,
+        detail: `Due ${item.dueDate} · ${item.currency} ${item.amount.toLocaleString()}`,
+        date: item.dueDate,
+      });
     }
   }
 
@@ -746,6 +1193,19 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     totalMonthEmiPaid,
     totalMonthSavingsAdded,
     remainingMonthMoney,
+    totalEmiPaidAllTime,
+    upcomingEmiThisMonth,
+    upcomingEmiCountThisMonth,
+    totalMonthEmiCommitment,
+    overdueEmiTotal,
+    overdueEmiCount,
+    overdueEmiItems,
+    selectedMonthEmiSchedule,
+    nextEmiDueDate,
+    nextEmiLoanName,
+    totalRemainingInstallments,
+    salaryComparison,
+    monthlyForecast,
     totalBankBalance,
     availableBalance,
     totalSavingsBalance,

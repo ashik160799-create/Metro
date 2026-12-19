@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { CurrencyCode, CurrencyInfo, Loan, LoanType } from '../types/finance';
-import { calculateMonthlyEmi, round2 } from '../utils/loanMath';
+import {
+  calculateAnnualInterestRate,
+  calculateMonthlyEmi,
+  round2,
+  simulatePriorPayments,
+} from '../utils/loanMath';
 
 interface LoanFormModalProps {
   open: boolean;
@@ -34,15 +39,18 @@ export const LoanFormModal: React.FC<LoanFormModalProps> = ({
   const [loanType, setLoanType] = useState<LoanType>('Personal Loan');
   const [originalAmount, setOriginalAmount] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>(defaultCurrency);
-  const [interestRate, setInterestRate] = useState('9.5');
+  const [interestRate, setInterestRate] = useState('');
   const [totalTenure, setTotalTenure] = useState('60');
   const [monthlyEmi, setMonthlyEmi] = useState('');
-  const [emiEditedManually, setEmiEditedManually] = useState(false);
+  const [calcMode, setCalcMode] = useState<'emi' | 'interest' | 'manual'>('interest');
   const [emiStartDate, setEmiStartDate] = useState('2026-01-05');
+  const [emiDueDay, setEmiDueDay] = useState('5');
+  const [dueDayEditedManually, setDueDayEditedManually] = useState(false);
   const [showPriorPayments, setShowPriorPayments] = useState(false);
   const [initialEmisPaid, setInitialEmisPaid] = useState('0');
   const [initialPrincipalPaid, setInitialPrincipalPaid] = useState('0');
   const [initialTotalPaid, setInitialTotalPaid] = useState('0');
+  const [priorEditedManually, setPriorEditedManually] = useState(false);
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
@@ -56,56 +64,109 @@ export const LoanFormModal: React.FC<LoanFormModalProps> = ({
       setInterestRate(String(editingLoan.interestRate));
       setTotalTenure(String(editingLoan.totalTenure));
       setMonthlyEmi(String(editingLoan.monthlyEmi));
-      setEmiEditedManually(true);
+      setCalcMode('manual');
       setEmiStartDate(editingLoan.emiStartDate);
+      setEmiDueDay(String(editingLoan.emiDueDay || 5));
+      setDueDayEditedManually(true);
       setInitialEmisPaid(String(editingLoan.initialEmisPaid));
       setInitialPrincipalPaid(String(editingLoan.initialPrincipalPaid));
       setInitialTotalPaid(String(editingLoan.initialTotalPaid));
+      setPriorEditedManually(true);
       setShowPriorPayments(editingLoan.initialEmisPaid > 0 || editingLoan.initialPrincipalPaid > 0);
       setNotes(editingLoan.notes || '');
     } else {
+      const today = new Date().toISOString().slice(0, 10);
       setName('');
       setLender('');
       setLoanType('Personal Loan');
       setOriginalAmount('');
       setCurrency(defaultCurrency);
-      setInterestRate('9.5');
+      setInterestRate('');
       setTotalTenure('60');
       setMonthlyEmi('');
-      setEmiEditedManually(false);
-      setEmiStartDate(new Date().toISOString().slice(0, 10));
+      setCalcMode('interest');
+      setEmiStartDate(today);
+      setEmiDueDay(String(parseInt(today.split('-')[2] || '5', 10)));
+      setDueDayEditedManually(false);
       setInitialEmisPaid('0');
       setInitialPrincipalPaid('0');
       setInitialTotalPaid('0');
+      setPriorEditedManually(false);
       setShowPriorPayments(false);
       setNotes('');
     }
   }, [open, editingLoan, defaultCurrency]);
 
   useEffect(() => {
-    if (!open || emiEditedManually) return;
+    if (!open || calcMode !== 'emi') return;
     const principal = parseFloat(originalAmount) || 0;
-    const rate = parseFloat(interestRate) || 0;
+    const rate = parseFloat(interestRate);
     const months = parseInt(totalTenure, 10) || 0;
-    if (principal > 0 && months > 0) {
+    if (principal > 0 && months > 0 && interestRate.trim() !== '' && !Number.isNaN(rate) && rate >= 0) {
       setMonthlyEmi(String(calculateMonthlyEmi(principal, rate, months)));
     } else {
       setMonthlyEmi('');
     }
-  }, [open, originalAmount, interestRate, totalTenure, emiEditedManually]);
+  }, [open, originalAmount, interestRate, totalTenure, calcMode]);
+
+  useEffect(() => {
+    if (!open || calcMode !== 'interest') return;
+    const principal = parseFloat(originalAmount) || 0;
+    const emi = parseFloat(monthlyEmi) || 0;
+    const months = parseInt(totalTenure, 10) || 0;
+    if (principal > 0 && emi > 0 && months > 0) {
+      setInterestRate(String(calculateAnnualInterestRate(principal, emi, months)));
+    } else {
+      setInterestRate('');
+    }
+  }, [open, originalAmount, monthlyEmi, totalTenure, calcMode]);
+
+  useEffect(() => {
+    if (!open || priorEditedManually) return;
+    const principal = parseFloat(originalAmount) || 0;
+    const rate = parseFloat(interestRate) || 0;
+    const emi = parseFloat(monthlyEmi) || 0;
+    const count = Math.max(0, parseInt(initialEmisPaid, 10) || 0);
+    if (principal > 0 && emi > 0 && count > 0) {
+      const sim = simulatePriorPayments(principal, rate, emi, count);
+      setInitialPrincipalPaid(String(sim.initialPrincipalPaid));
+      setInitialTotalPaid(String(sim.initialTotalPaid));
+    } else if (count === 0) {
+      setInitialPrincipalPaid('0');
+      setInitialTotalPaid('0');
+    }
+  }, [open, originalAmount, interestRate, monthlyEmi, initialEmisPaid, priorEditedManually]);
 
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const principal = round2(parseFloat(originalAmount) || 0);
-    const rate = Math.max(0, round2(parseFloat(interestRate) || 0));
     const tenure = Math.max(1, parseInt(totalTenure, 10) || 1);
-    const emi = round2(parseFloat(monthlyEmi) || calculateMonthlyEmi(principal, rate, tenure));
+    const parsedRate = parseFloat(interestRate);
+    const parsedEmi = parseFloat(monthlyEmi);
+    const emi =
+      parsedEmi > 0
+        ? round2(parsedEmi)
+        : calculateMonthlyEmi(principal, Math.max(0, parsedRate || 0), tenure);
+    const rate =
+      calcMode === 'interest' && principal > 0 && emi > 0
+        ? calculateAnnualInterestRate(principal, emi, tenure)
+        : Math.max(0, round2(Number.isNaN(parsedRate) ? 0 : parsedRate));
     const initCount = Math.max(0, Math.min(tenure, parseInt(initialEmisPaid, 10) || 0));
-    const initPrincipal = Math.min(principal, Math.max(0, round2(parseFloat(initialPrincipalPaid) || 0)));
-    const initTotal = Math.max(initPrincipal, round2(parseFloat(initialTotalPaid) || initCount * emi));
-    const dueDay = Math.min(31, Math.max(1, parseInt(emiStartDate.split('-')[2] || '5', 10)));
+    let initPrincipal = Math.min(principal, Math.max(0, round2(parseFloat(initialPrincipalPaid) || 0)));
+    let initTotal = Math.max(initPrincipal, round2(parseFloat(initialTotalPaid) || 0));
+    if (initCount > 0 && initPrincipal === 0 && initTotal === 0) {
+      const sim = simulatePriorPayments(principal, rate, emi, initCount);
+      initPrincipal = sim.initialPrincipalPaid;
+      initTotal = sim.initialTotalPaid;
+    } else if (initTotal < initPrincipal) {
+      initTotal = initPrincipal;
+    }
+    const dueDay = Math.min(
+      31,
+      Math.max(1, parseInt(emiDueDay || emiStartDate.split('-')[2] || '5', 10))
+    );
 
     if (!name.trim() || principal <= 0 || emi <= 0) return;
 
@@ -232,16 +293,26 @@ export const LoanFormModal: React.FC<LoanFormModalProps> = ({
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Interest %/yr</label>
+              <label className="flex items-center justify-between text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                <span>Monthly EMI</span>
+                {calcMode === 'emi' && (
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Auto</span>
+                )}
+              </label>
               <input
                 type="number"
                 step="0.01"
-                min="0"
-                max="60"
-                value={interestRate}
-                onChange={(e) => setInterestRate(e.target.value)}
+                min="1"
+                value={monthlyEmi}
+                onChange={(e) => {
+                  setCalcMode('interest');
+                  setMonthlyEmi(e.target.value);
+                }}
+                placeholder={calcMode === 'emi' ? 'Auto' : 'e.g. 2500'}
                 required
-                className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 font-num text-sm text-[#0B1F3A]"
+                className={`w-full min-h-[44px] px-3 py-2 rounded-2xl border font-num text-sm font-bold text-emerald-700 ${
+                  calcMode === 'emi' ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-200'
+                }`}
               />
             </div>
             <div>
@@ -257,31 +328,108 @@ export const LoanFormModal: React.FC<LoanFormModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Monthly EMI</label>
+              <label className="flex items-center justify-between text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                <span>Interest %/yr</span>
+                {calcMode === 'interest' && (
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Auto</span>
+                )}
+              </label>
               <input
                 type="number"
                 step="0.01"
-                min="1"
-                value={monthlyEmi}
+                min="0"
+                max="1200"
+                value={interestRate}
                 onChange={(e) => {
-                  setEmiEditedManually(true);
-                  setMonthlyEmi(e.target.value);
+                  setCalcMode('emi');
+                  setInterestRate(e.target.value);
                 }}
+                placeholder={calcMode === 'interest' ? 'Auto' : 'e.g. 9.5'}
                 required
-                className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 font-num text-sm font-bold text-emerald-700"
+                className={`w-full min-h-[44px] px-3 py-2 rounded-2xl border font-num text-sm ${
+                  calcMode === 'interest'
+                    ? 'border-emerald-300 bg-emerald-50/50 font-bold text-emerald-700'
+                    : 'border-slate-200 text-[#0B1F3A]'
+                }`}
               />
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">First EMI Date</label>
-            <input
-              type="date"
-              value={emiStartDate}
-              onChange={(e) => setEmiStartDate(e.target.value)}
-              required
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
-            />
+          {(() => {
+            const p = parseFloat(originalAmount) || 0;
+            const e = parseFloat(monthlyEmi) || 0;
+            const n = parseInt(totalTenure, 10) || 0;
+            const r = parseFloat(interestRate) || 0;
+            const currSym = currencies.find((c) => c.code === currency)?.symbol || currency;
+            const fmt = (v: number) =>
+              `${currSym}${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+            if (p <= 0 || e <= 0 || n <= 0) {
+              return (
+                <p className="text-[11px] text-slate-500 -mt-1.5">
+                  Enter Loan Amount, Monthly EMI &amp; Months to auto-calculate Interest %/yr (or enter Interest %/yr to calculate EMI).
+                </p>
+              );
+            }
+
+            const totalPayable = round2(e * n);
+            const totalInterest = round2(totalPayable - p);
+            const isShortfall = totalPayable < p - 0.01;
+
+            return isShortfall ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                Total EMI × Months (<span className="font-num font-bold">{fmt(totalPayable)}</span>) is less than the loan amount (<span className="font-num font-bold">{fmt(p)}</span>). Please check your Monthly EMI or Months.
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Interest Rate</p>
+                  <p className="font-num text-sm font-bold text-[#0B1F3A]">{r.toFixed(2)}% / yr</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Total Interest</p>
+                  <p className="font-num text-sm font-bold text-amber-700">{fmt(Math.max(0, totalInterest))}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Total Payable</p>
+                  <p className="font-num text-sm font-bold text-[#0B1F3A]">{fmt(totalPayable)}</p>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">First EMI Date</label>
+              <input
+                type="date"
+                value={emiStartDate}
+                onChange={(e) => {
+                  setEmiStartDate(e.target.value);
+                  if (!dueDayEditedManually && e.target.value.length >= 10) {
+                    const dayPart = parseInt(e.target.value.split('-')[2] || '5', 10);
+                    if (dayPart >= 1 && dayPart <= 31) setEmiDueDay(String(dayPart));
+                  }
+                }}
+                required
+                className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">EMI Due Day (1–31)</label>
+              <input
+                type="number"
+                min="1"
+                max="31"
+                value={emiDueDay}
+                onChange={(e) => {
+                  setDueDayEditedManually(true);
+                  setEmiDueDay(e.target.value);
+                }}
+                required
+                className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm font-bold text-[#0B1F3A]"
+              />
+            </div>
           </div>
 
           {/* Collapsible already paid EMIs */}
@@ -295,39 +443,53 @@ export const LoanFormModal: React.FC<LoanFormModalProps> = ({
               {showPriorPayments ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>
             {showPriorPayments && (
-              <div className="px-4 pb-4 pt-1 grid grid-cols-3 gap-2.5 border-t border-slate-200/70">
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">EMIs Paid</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={initialEmisPaid}
-                    onChange={(e) => setInitialEmisPaid(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-num text-xs text-[#0B1F3A]"
-                  />
+              <div className="px-4 pb-4 pt-2 border-t border-slate-200/70 space-y-2">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">EMIs Paid</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={initialEmisPaid}
+                      onChange={(e) => {
+                        setPriorEditedManually(false);
+                        setInitialEmisPaid(e.target.value);
+                      }}
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-num text-xs text-[#0B1F3A]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Principal Paid</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={initialPrincipalPaid}
+                      onChange={(e) => {
+                        setPriorEditedManually(true);
+                        setInitialPrincipalPaid(e.target.value);
+                      }}
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-num text-xs text-[#0B1F3A]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Total Paid</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={initialTotalPaid}
+                      onChange={(e) => {
+                        setPriorEditedManually(true);
+                        setInitialTotalPaid(e.target.value);
+                      }}
+                      className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-num text-xs text-[#0B1F3A]"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Principal Paid</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={initialPrincipalPaid}
-                    onChange={(e) => setInitialPrincipalPaid(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-num text-xs text-[#0B1F3A]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Total Paid</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={initialTotalPaid}
-                    onChange={(e) => setInitialTotalPaid(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-num text-xs text-[#0B1F3A]"
-                  />
-                </div>
+                <p className="text-[11px] text-slate-500">
+                  Principal &amp; total paid are auto-calculated from your interest schedule when you enter EMIs paid.
+                </p>
               </div>
             )}
           </div>

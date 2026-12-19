@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   accounts,
@@ -16,6 +16,7 @@ import {
   loanPayments,
   loans,
   profiles,
+  reminders,
   savingsContributions,
   savingsGoals,
   transactions,
@@ -161,6 +162,7 @@ export async function loadUserFinanceState(
       incCatRows,
       expCatRows,
       auditRows,
+      reminderRows,
     ] = await Promise.all([
       db.select().from(currencies).where(eq(currencies.userId, userId)),
       db.select().from(accounts).where(eq(accounts.userId, userId)),
@@ -179,6 +181,7 @@ export async function loadUserFinanceState(
       db.select().from(incomeCategories).where(eq(incomeCategories.userId, userId)),
       db.select().from(expenseCategories).where(eq(expenseCategories.userId, userId)),
       db.select().from(auditLogs).where(eq(auditLogs.userId, userId)),
+      db.select().from(reminders).where(and(eq(reminders.userId, userId), eq(reminders.reminderType, 'expected_salary'))),
     ]);
 
     const hasCloudData =
@@ -189,7 +192,8 @@ export async function loadUserFinanceState(
       ccRows.length > 0 ||
       savGoalRows.length > 0 ||
       invRows.length > 0 ||
-      finGoalRows.length > 0;
+      finGoalRows.length > 0 ||
+      reminderRows.length > 0;
 
     if (!hasCloudData) {
       return { hasCloudData: false, hasPin: Boolean(prof.pinHash), state: null };
@@ -349,6 +353,33 @@ export async function loadUserFinanceState(
           createdAt: t.createdAt.toISOString(),
         })),
         incomes,
+        upcomingSalaries: reminderRows.map((r) => {
+          let meta: {
+            title?: string;
+            monthKey?: string;
+            accountId?: string;
+            receivedIncomeId?: string;
+            notes?: string;
+          } = {};
+          try {
+            meta = JSON.parse(r.title || '{}');
+          } catch {
+            meta = { title: r.title };
+          }
+          return {
+            id: fromDbId(userId, r.id),
+            title: meta.title || 'Monthly Salary',
+            monthKey: meta.monthKey || (r.dueDate ? r.dueDate.slice(0, 7) : ''),
+            expectedDate: r.dueDate,
+            amount: toNum(r.amount, 0),
+            currency: r.currency,
+            status: (r.isRead ? 'received' : 'pending') as 'pending' | 'received',
+            accountId: meta.accountId || undefined,
+            receivedIncomeId: meta.receivedIncomeId || undefined,
+            notes: meta.notes || undefined,
+            createdAt: r.createdAt.toISOString(),
+          };
+        }),
         expenses,
         budgets: budgetRows.map((b) => ({
           id: fromDbId(userId, b.id),
@@ -499,6 +530,9 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       await tx.delete(incomeCategories).where(eq(incomeCategories.userId, userId));
       await tx.delete(expenseCategories).where(eq(expenseCategories.userId, userId));
       await tx.delete(auditLogs).where(eq(auditLogs.userId, userId));
+      await tx
+        .delete(reminders)
+        .where(and(eq(reminders.userId, userId), eq(reminders.reminderType, 'expected_salary')));
 
       if (state.currencies?.length) {
         await tx.insert(currencies).values(
@@ -818,6 +852,28 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
             entityType: a.entityType,
             entityId: toDbId(userId, a.entityId),
             summary: a.summary,
+          }))
+        );
+      }
+
+      if (state.upcomingSalaries?.length) {
+        await tx.insert(reminders).values(
+          state.upcomingSalaries.map((us) => ({
+            id: toDbId(userId, us.id),
+            userId,
+            title: JSON.stringify({
+              title: us.title,
+              monthKey: us.monthKey,
+              accountId: us.accountId,
+              receivedIncomeId: us.receivedIncomeId,
+              notes: us.notes,
+            }),
+            reminderType: 'expected_salary',
+            dueDate: us.expectedDate,
+            amount: toDec(us.amount),
+            currency: us.currency,
+            isRead: us.status === 'received',
+            isEnabled: true,
           }))
         );
       }

@@ -183,17 +183,34 @@ export const LoansView: React.FC<LoansViewProps> = ({
                 <div className="p-5 sm:p-6">
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                     <div>
-                      <p className="text-xs font-medium text-slate-600">
-                        {loan.lender} · {loan.currency} · {loan.interestRate}% yearly ·{' '}
-                        <span
-                          className={
-                            loan.status === 'Active'
-                              ? 'font-bold text-emerald-700'
-                              : 'font-bold text-slate-600'
-                          }
-                        >
-                          {loan.status === 'Active' ? 'Active' : 'Paid Off'}
+                      <p className="text-xs font-medium text-slate-600 flex flex-wrap items-center gap-1.5">
+                        <span>
+                          {loan.lender} · {loan.currency} · {loan.interestRate}% yearly ·{' '}
+                          <span
+                            className={
+                              loan.status === 'Active'
+                                ? 'font-bold text-emerald-700'
+                                : 'font-bold text-slate-600'
+                            }
+                          >
+                            {loan.status === 'Active' ? 'Active' : 'Paid Off'}
+                          </span>
                         </span>
+                        {loan.status === 'Active' && loan.selectedMonthEmiStatus !== 'Closed' && (
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              loan.selectedMonthEmiStatus === 'Paid'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : loan.selectedMonthEmiStatus === 'Overdue'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : loan.selectedMonthEmiStatus === 'Due Today'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {loan.selectedMonthEmiStatus}
+                          </span>
+                        )}
                       </p>
                       <h2 className="mt-1 text-xl font-extrabold text-[#0B1F3A]">{loan.name}</h2>
                     </div>
@@ -287,13 +304,19 @@ export const LoansView: React.FC<LoansViewProps> = ({
                   </div>
 
                   {/* Clean Info Row */}
-                  <div className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-5 gap-3.5 text-xs">
+                  <div className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-6 gap-3.5 text-xs">
                     <div>
                       <p className="text-slate-600">Monthly EMI</p>
                       <p className="font-num font-bold text-[#0B1F3A] mt-0.5">
                         {formatMoney(loan.monthlyEmi, loan.currency, state.currencies, {
                           hideDecimalsIfWhole: true,
                         })}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-600">Next Due Date</p>
+                      <p className="font-num font-bold text-[#0B1F3A] mt-0.5">
+                        {loan.nextEmiDueDate || (loan.status === 'Closed' ? 'Closed' : `Day ${loan.emiDueDay}`)}
                       </p>
                     </div>
                     <div>

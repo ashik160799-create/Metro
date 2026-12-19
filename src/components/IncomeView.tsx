@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, Calendar, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
-import { CurrencyCode, FinanceState, IncomeEntry, IncomeType } from '../types/finance';
+import { Banknote, Calendar, CheckCircle2, Clock, Pencil, Plus, Repeat, RotateCcw, Trash2, X } from 'lucide-react';
+import { CurrencyCode, FinanceState, IncomeEntry, IncomeType, UpcomingSalary } from '../types/finance';
 import { convertCurrency, formatMoney } from '../utils/currency';
 import { addMoney, roundMoney, sumMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
@@ -11,6 +11,10 @@ interface IncomeViewProps {
   openModalSignal?: number;
   onSaveIncome: (entry: Omit<IncomeEntry, 'id' | 'createdAt'>, editingId?: string) => void;
   onDeleteIncome: (entry: IncomeEntry) => void;
+  onSaveUpcomingSalary: (entry: Omit<UpcomingSalary, 'id' | 'createdAt'>, editingId?: string) => void;
+  onDeleteUpcomingSalary: (entry: UpcomingSalary) => void;
+  onMarkSalaryReceived: (entry: UpcomingSalary) => void;
+  onRevertSalaryPending: (entry: UpcomingSalary) => void;
   onSelectMonth: (monthKey: string) => void;
 }
 
@@ -19,6 +23,10 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
   openModalSignal,
   onSaveIncome,
   onDeleteIncome,
+  onSaveUpcomingSalary,
+  onDeleteUpcomingSalary,
+  onMarkSalaryReceived,
+  onRevertSalaryPending,
   onSelectMonth,
 }) => {
   const [modalOpen, setModalOpen] = useState(false);
@@ -35,6 +43,16 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
   const [additionalAmount, setAdditionalAmount] = useState('');
   const [isRecurring, setIsRecurring] = useState(true);
   const [notes, setNotes] = useState('');
+
+  // Upcoming / Expected Salary modal state
+  const [salaryModalOpen, setSalaryModalOpen] = useState(false);
+  const [editingUpcoming, setEditingUpcoming] = useState<UpcomingSalary | null>(null);
+  const [upTitle, setUpTitle] = useState('Monthly Salary');
+  const [upDate, setUpDate] = useState(`${state.selectedMonth}-01`);
+  const [upAmount, setUpAmount] = useState('');
+  const [upCurrency, setUpCurrency] = useState<CurrencyCode>(state.dashboardCurrency);
+  const [upAccountId, setUpAccountId] = useState('');
+  const [upNotes, setUpNotes] = useState('');
 
   const dashCurr = state.dashboardCurrency;
   const activeMonth = state.selectedMonth;
@@ -170,6 +188,63 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
     setModalOpen(false);
   };
 
+  const upcomingSalariesSorted = useMemo(
+    () =>
+      [...(state.upcomingSalaries || [])].sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+        return a.expectedDate.localeCompare(b.expectedDate);
+      }),
+    [state.upcomingSalaries]
+  );
+
+  const openAddUpcomingModal = () => {
+    setEditingUpcoming(null);
+    setUpTitle('Monthly Salary');
+    const payDay = String(state.profile.salaryPayDay || 1).padStart(2, '0');
+    setUpDate(`${activeMonth}-${payDay}`);
+    setUpAmount('');
+    setUpCurrency(state.dashboardCurrency);
+    setUpAccountId(
+      state.accounts.find((a) => a.currency === state.dashboardCurrency)?.id ||
+        state.accounts[0]?.id ||
+        ''
+    );
+    setUpNotes('');
+    setSalaryModalOpen(true);
+  };
+
+  const openEditUpcomingModal = (entry: UpcomingSalary) => {
+    setEditingUpcoming(entry);
+    setUpTitle(entry.title);
+    setUpDate(entry.expectedDate);
+    setUpAmount(String(entry.amount));
+    setUpCurrency(entry.currency);
+    setUpAccountId(entry.accountId || '');
+    setUpNotes(entry.notes || '');
+    setSalaryModalOpen(true);
+  };
+
+  const handleSubmitUpcoming = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Math.max(0, roundMoney(parseFloat(upAmount) || 0));
+    if (amt <= 0 || !upDate) return;
+    onSaveUpcomingSalary(
+      {
+        title: upTitle.trim() || 'Monthly Salary',
+        monthKey: upDate.slice(0, 7),
+        expectedDate: upDate,
+        amount: amt,
+        currency: upCurrency,
+        status: editingUpcoming?.status || 'pending',
+        accountId: upAccountId || undefined,
+        receivedIncomeId: editingUpcoming?.receivedIncomeId,
+        notes: upNotes.trim() || undefined,
+      },
+      editingUpcoming?.id
+    );
+    setSalaryModalOpen(false);
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -232,6 +307,117 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
             {formatMoney(yearTotal, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
           </p>
         </div>
+      </section>
+
+      {/* Upcoming / Expected Salary Section */}
+      <section className="bg-white border border-slate-200 rounded-3xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-[#0B1F3A]">Upcoming / Expected Salary</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Pending salary is excluded from cash balance until you mark it Received.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openAddUpcomingModal}
+            className="min-h-[40px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0"
+          >
+            <Plus className="w-4 h-4 text-emerald-700" />
+            <span>Schedule Salary</span>
+          </button>
+        </div>
+
+        {upcomingSalariesSorted.length === 0 ? (
+          <div className="py-8 text-center px-4">
+            <Clock className="w-7 h-7 text-slate-300 mx-auto mb-2" />
+            <p className="text-sm text-slate-600">No expected salary scheduled yet.</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Add your expected salary date and amount to power your monthly comparison and 3-month forecast.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {upcomingSalariesSorted.map((item) => {
+              const isReceived = item.status === 'received';
+              return (
+                <div
+                  key={item.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-bold text-[#0B1F3A] truncate">{item.title}</p>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          isReceived
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {isReceived ? 'Received' : 'Pending'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Expected <span className="font-num font-semibold">{item.expectedDate}</span> ·{' '}
+                      {formatMonthLabel(item.monthKey)}
+                      {item.accountId && accountMap.get(item.accountId)
+                        ? ` · ${accountMap.get(item.accountId)}`
+                        : ''}
+                    </p>
+                    {item.notes && (
+                      <p className="text-[11px] text-slate-400 mt-0.5 truncate">{item.notes}</p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+                    <p className="font-num text-sm sm:text-base font-bold text-[#0B1F3A] mr-1">
+                      {formatMoney(item.amount, item.currency, state.currencies)}
+                    </p>
+
+                    {!isReceived ? (
+                      <button
+                        type="button"
+                        onClick={() => onMarkSalaryReceived(item)}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Mark Received</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onRevertSalaryPending(item)}
+                        title="Revert to Pending"
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Revert</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openEditUpcomingModal(item)}
+                      aria-label={`Edit ${item.title}`}
+                      className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteUpcomingSalary(item)}
+                      aria-label={`Delete ${item.title}`}
+                      className="w-9 h-9 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Current Month Income Entries */}
@@ -538,6 +724,141 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                   className="flex-1 min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
                 >
                   {editingEntry ? 'Save Changes' : 'Save Income'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Schedule / Edit Upcoming Salary Modal */}
+      {salaryModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0B1F3A]/45 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSalaryModalOpen(false);
+          }}
+        >
+          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white">
+              <h2 className="text-lg font-bold text-[#0B1F3A]">
+                {editingUpcoming ? 'Edit Expected Salary' : 'Schedule Expected Salary'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSalaryModalOpen(false)}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitUpcoming} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Title</label>
+                <input
+                  type="text"
+                  value={upTitle}
+                  onChange={(e) => setUpTitle(e.target.value)}
+                  placeholder="e.g. Monthly Salary"
+                  required
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                    Expected Date
+                  </label>
+                  <input
+                    type="date"
+                    value={upDate}
+                    onChange={(e) => setUpDate(e.target.value)}
+                    required
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Currency</label>
+                  <select
+                    value={upCurrency}
+                    onChange={(e) => setUpCurrency(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-[#0B1F3A]"
+                  >
+                    {state.currencies.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                  Expected Amount ({upCurrency})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={upAmount}
+                  onChange={(e) => setUpAmount(e.target.value)}
+                  placeholder="5500"
+                  required
+                  className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-base font-bold text-[#0B1F3A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                  Target Bank Account (used when marked Received)
+                </label>
+                <select
+                  value={upAccountId}
+                  onChange={(e) => setUpAccountId(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-[#0B1F3A]"
+                >
+                  <option value="">No linked account</option>
+                  {state.accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.bankName} · {acc.nickname} ({acc.currency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Notes (optional)</label>
+                <input
+                  type="text"
+                  value={upNotes}
+                  onChange={(e) => setUpNotes(e.target.value)}
+                  placeholder="Optional details"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
+                />
+              </div>
+
+              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-800">
+                Status starts as <strong>Pending</strong>. This amount will NOT be added to your available cash balance until you mark it Received.
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSalaryModalOpen(false)}
+                  className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 text-sm font-bold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
+                >
+                  {editingUpcoming ? 'Save Changes' : 'Save Schedule'}
                 </button>
               </div>
             </form>

@@ -1,19 +1,29 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarCheck, CheckCircle2, Edit3, Trash2 } from 'lucide-react';
-import { EmiPayment, FinanceState, LoanComputed } from '../types/finance';
+import { AlertTriangle, CalendarCheck, CheckCircle2, Edit3, Trash2 } from 'lucide-react';
+import { EmiPayment, EmiStatus, FinanceState, LoanComputed } from '../types/finance';
 import { convertCurrency, formatMoney } from '../utils/currency';
-import { formatMonthLabel, isLoanEmiPaidForMonth } from '../utils/loanMath';
+import { FinancialSnapshot } from '../utils/financeEngine';
+import { formatMonthLabel, formatShortMonthLabel } from '../utils/loanMath';
 
 interface EmiPaymentsViewProps {
   state: FinanceState;
+  snapshot: FinancialSnapshot;
   computedLoans: LoanComputed[];
-  onPayEmi: (loan: LoanComputed) => void;
+  onPayEmi: (loan: LoanComputed, targetBillingMonth?: string) => void;
   onEditEmiPayment: (payment: EmiPayment, loan: LoanComputed) => void;
   onDeleteEmiPayment: (payment: EmiPayment) => void;
 }
 
+const STATUS_BADGE_CLASSES: Record<EmiStatus, string> = {
+  Paid: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Upcoming: 'bg-slate-100 text-slate-700 border-slate-200',
+  'Due Today': 'bg-amber-50 text-amber-800 border-amber-200',
+  Overdue: 'bg-red-50 text-red-700 border-red-200',
+};
+
 export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
   state,
+  snapshot,
   computedLoans,
   onPayEmi,
   onEditEmiPayment,
@@ -25,6 +35,17 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
   const dashCurr = state.dashboardCurrency;
   const loanMap = useMemo(() => new Map(computedLoans.map((l) => [l.id, l])), [computedLoans]);
   const activeLoans = useMemo(() => computedLoans.filter((l) => l.status === 'Active'), [computedLoans]);
+
+  const combinedSchedule = useMemo(() => {
+    const seen = new Set<string>();
+    const rows = [...snapshot.overdueEmiItems, ...snapshot.selectedMonthEmiSchedule];
+    return rows.filter((item) => {
+      const key = `${item.loanId}::${item.billingMonth}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [snapshot.overdueEmiItems, snapshot.selectedMonthEmiSchedule]);
 
   const filteredPayments = useMemo(() => {
     return [...state.emiPayments]
@@ -51,54 +72,154 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-extrabold text-[#0B1F3A]">EMI Payments</h1>
+        <h1 className="text-2xl font-extrabold text-[#0B1F3A]">EMI Schedule &amp; History</h1>
         <p className="text-sm text-slate-600 mt-0.5">
-          Pay due EMIs and see every past loan payment with principal and interest split.
+          Track upcoming, due today, overdue, and paid EMIs with exact principal and interest splits.
         </p>
       </div>
 
-      {/* Due Checklist */}
+      {/* Automated EMI KPI Summary */}
+      <section className="grid grid-cols-2 lg:grid-cols-5 gap-3" aria-label="EMI summary">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-slate-600">Upcoming This Month</p>
+          <p className="font-num text-base sm:text-lg font-extrabold text-[#0B1F3A] mt-0.5 truncate">
+            {formatMoney(snapshot.upcomingEmiThisMonth, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {snapshot.upcomingEmiCountThisMonth} unpaid
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-slate-600">Paid This Month</p>
+          <p className="font-num text-base sm:text-lg font-extrabold text-emerald-700 mt-0.5 truncate">
+            {formatMoney(snapshot.totalMonthEmiPaid, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {formatShortMonthLabel(state.selectedMonth)}
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-slate-600">Next Due Date</p>
+          <p className="font-num text-base sm:text-lg font-extrabold text-[#0B1F3A] mt-0.5 truncate">
+            {snapshot.nextEmiDueDate || 'None'}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {snapshot.nextEmiLoanName || 'All loans closed'}
+          </p>
+        </div>
+
+        <div
+          className={`border rounded-2xl p-4 ${
+            snapshot.overdueEmiCount > 0
+              ? 'bg-red-50/70 border-red-200'
+              : 'bg-white border-slate-200'
+          }`}
+        >
+          <p
+            className={`text-[11px] font-medium ${
+              snapshot.overdueEmiCount > 0 ? 'text-red-700' : 'text-slate-600'
+            }`}
+          >
+            Overdue EMI
+          </p>
+          <p
+            className={`font-num text-base sm:text-lg font-extrabold mt-0.5 truncate ${
+              snapshot.overdueEmiCount > 0 ? 'text-red-600' : 'text-[#0B1F3A]'
+            }`}
+          >
+            {formatMoney(snapshot.overdueEmiTotal, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p
+            className={`text-[11px] mt-0.5 ${
+              snapshot.overdueEmiCount > 0 ? 'text-red-700 font-semibold' : 'text-slate-500'
+            }`}
+          >
+            {snapshot.overdueEmiCount} overdue
+          </p>
+        </div>
+
+        <div className="col-span-2 lg:col-span-1 bg-white border border-slate-200 rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-slate-600">Remaining Installments</p>
+          <p className="font-num text-base sm:text-lg font-extrabold text-[#0B1F3A] mt-0.5">
+            {snapshot.totalRemainingInstallments}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Across {activeLoans.length} active {activeLoans.length === 1 ? 'loan' : 'loans'}
+          </p>
+        </div>
+      </section>
+
+      {snapshot.overdueEmiCount > 0 && (
+        <div className="rounded-2xl bg-red-50 border border-red-200 p-3.5 flex items-start gap-2.5 text-xs text-red-700">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <p>
+            You have <span className="font-bold">{snapshot.overdueEmiCount}</span> overdue EMI
+            installment{snapshot.overdueEmiCount === 1 ? '' : 's'}. Paying them updates your loan
+            balance and cash balance immediately without double-counting in monthly expenses.
+          </p>
+        </div>
+      )}
+
+      {/* Upcoming EMI Section */}
       <section className="bg-white border border-slate-200 rounded-3xl p-5">
         <div className="flex items-center justify-between mb-3.5">
           <h2 className="text-base font-extrabold text-[#0B1F3A]">
-            {formatMonthLabel(state.selectedMonth)} Checklist
+            Upcoming EMI · {formatMonthLabel(state.selectedMonth)}
           </h2>
           <span className="text-xs font-medium text-slate-600">
-            {activeLoans.length} active {activeLoans.length === 1 ? 'loan' : 'loans'}
+            {combinedSchedule.length} scheduled
           </span>
         </div>
 
-        {activeLoans.length === 0 ? (
-          <p className="text-sm text-slate-600 py-4 text-center">No active loans to pay right now.</p>
+        {combinedSchedule.length === 0 ? (
+          <p className="text-sm text-slate-600 py-4 text-center">No active EMIs scheduled right now.</p>
         ) : (
           <div className="divide-y divide-slate-100">
-            {activeLoans.map((loan) => {
-              const paidRecord = isLoanEmiPaidForMonth(
-                loan.id,
-                state.selectedMonth,
-                state.emiPayments
-              );
+            {combinedSchedule.map((item) => {
+              const loan = loanMap.get(item.loanId);
+              const isPaid = item.status === 'Paid';
 
               return (
                 <div
-                  key={loan.id}
+                  key={item.id}
                   className="py-3.5 first:pt-1 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div>
-                    <p className="text-sm font-bold text-[#0B1F3A]">
-                      {loan.name} <span className="font-normal text-slate-600">· {loan.lender}</span>
-                    </p>
-                    {paidRecord ? (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-bold text-[#0B1F3A]">
+                        {item.loanName}{' '}
+                        <span className="font-normal text-slate-600">· {item.lender}</span>
+                      </p>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          STATUS_BADGE_CLASSES[item.status]
+                        }`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
+                    {isPaid && item.paidPayment ? (
                       <p className="text-xs text-emerald-700 mt-0.5">
-                        Paid on <span className="font-num font-semibold">{paidRecord.paymentDate}</span> ·
+                        Paid on <span className="font-num font-semibold">{item.paidPayment.paymentDate}</span> ·
                         Reduced loan by{' '}
                         <span className="font-num font-semibold">
-                          {formatMoney(paidRecord.principalComponent, paidRecord.currency, state.currencies)}
+                          {formatMoney(item.paidPayment.principalComponent, item.paidPayment.currency, state.currencies)}
                         </span>
                       </p>
                     ) : (
                       <p className="text-xs text-slate-600 mt-0.5">
-                        Due on day {loan.emiDueDay} · Payment #{loan.nextInstallmentNumber} of {loan.totalTenure}
+                        {formatShortMonthLabel(item.billingMonth)} · Due{' '}
+                        <span className="font-num font-semibold">{item.dueDate}</span> · Payment #
+                        {item.installmentNumber}
+                        {loan ? ` of ${loan.totalTenure}` : ''}
                       </p>
                     )}
                   </div>
@@ -106,32 +227,34 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                   <div className="flex items-center justify-between sm:justify-end gap-4">
                     <div className="text-left sm:text-right">
                       <p className="font-num text-base font-bold text-[#0B1F3A]">
-                        {formatMoney(
-                          paidRecord ? paidRecord.totalAmount : loan.monthlyEmi,
-                          loan.currency,
-                          state.currencies,
-                          { hideDecimalsIfWhole: true }
-                        )}
+                        {formatMoney(item.amount, item.currency, state.currencies, {
+                          hideDecimalsIfWhole: true,
+                        })}
                       </p>
                       <p className="text-xs text-slate-500">
-                        {paidRecord ? 'Paid' : 'Monthly EMI'}
+                        Principal{' '}
+                        <span className="font-num font-semibold text-emerald-700">
+                          {formatMoney(item.principalComponent, item.currency, state.currencies, {
+                            hideDecimalsIfWhole: true,
+                          })}
+                        </span>
                       </p>
                     </div>
 
-                    {paidRecord ? (
+                    {isPaid ? (
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 px-3 py-2">
                         <CheckCircle2 className="w-4 h-4" />
                         <span>Paid</span>
                       </span>
-                    ) : (
+                    ) : loan ? (
                       <button
                         type="button"
-                        onClick={() => onPayEmi(loan)}
+                        onClick={() => onPayEmi(loan, item.billingMonth)}
                         className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
                       >
                         PAY EMI
                       </button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               );
@@ -140,7 +263,7 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
         )}
       </section>
 
-      {/* Past Payments */}
+      {/* EMI History Section */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-extrabold text-[#0B1F3A]">Past EMI Payments</h2>

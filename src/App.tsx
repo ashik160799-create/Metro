@@ -89,6 +89,7 @@ import {
   SavingsGoal,
   SavingsGoalComputed,
   UnifiedTransaction,
+  UpcomingSalary,
   UserProfile,
 } from './types/finance';
 import { computeFinancialSnapshot, getCurrentRateToAed } from './utils/financeEngine';
@@ -135,6 +136,7 @@ export default function App() {
   const [loanFormOpen, setLoanFormOpen] = useState(false);
   const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
   const [payEmiLoan, setPayEmiLoan] = useState<LoanComputed | null>(null);
+  const [payEmiDefaultMonth, setPayEmiDefaultMonth] = useState<string | null>(null);
   const [editingEmiPayment, setEditingEmiPayment] = useState<EmiPayment | null>(null);
   const [openIncomeModalSignal, setOpenIncomeModalSignal] = useState(0);
   const [openExpenseModalSignal, setOpenExpenseModalSignal] = useState(0);
@@ -711,10 +713,134 @@ export default function App() {
         setState((prev) => ({
           ...prev,
           incomes: prev.incomes.filter((i) => i.id !== entry.id),
+          upcomingSalaries: (prev.upcomingSalaries || []).map((us) =>
+            us.receivedIncomeId === entry.id
+              ? { ...us, status: 'pending' as const, receivedIncomeId: undefined }
+              : us
+          ),
           auditLogs: withAudit(prev, 'delete', 'income', entry.id, `Deleted income ${entry.title}`),
         }));
         setPendingConfirm(null);
         showToast('Income deleted.');
+      },
+    });
+  };
+
+  const handleSaveUpcomingSalary = (
+    entryData: Omit<UpcomingSalary, 'id' | 'createdAt'>,
+    editingId?: string
+  ) => {
+    const id = editingId || makeId('upsal');
+    setState((prev) => ({
+      ...prev,
+      upcomingSalaries: editingId
+        ? (prev.upcomingSalaries || []).map((us) => (us.id === editingId ? { ...us, ...entryData } : us))
+        : [{ ...entryData, id, createdAt: new Date().toISOString() }, ...(prev.upcomingSalaries || [])],
+      auditLogs: withAudit(
+        prev,
+        editingId ? 'update' : 'create',
+        'upcoming_salary',
+        id,
+        `${editingId ? 'Updated' : 'Scheduled'} expected salary ${entryData.title} (${entryData.currency} ${entryData.amount})`
+      ),
+    }));
+    showToast(editingId ? 'Expected salary updated.' : 'Expected salary scheduled (Pending).');
+  };
+
+  const handleDeleteUpcomingSalary = (entry: UpcomingSalary) => {
+    setPendingConfirm({
+      title: `Delete expected salary "${entry.title}"?`,
+      message:
+        entry.status === 'received'
+          ? 'This removes the scheduled entry. Its recorded income transaction stays in Income history.'
+          : 'This removes the pending expected salary schedule.',
+      confirmLabel: 'Delete',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          upcomingSalaries: (prev.upcomingSalaries || []).filter((us) => us.id !== entry.id),
+          auditLogs: withAudit(
+            prev,
+            'delete',
+            'upcoming_salary',
+            entry.id,
+            `Deleted expected salary ${entry.title}`
+          ),
+        }));
+        setPendingConfirm(null);
+        showToast('Expected salary removed.');
+      },
+    });
+  };
+
+  const handleMarkSalaryReceived = (entry: UpcomingSalary) => {
+    if (entry.status === 'received') return;
+    const incomeId = makeId('inc');
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+    setState((prev) => ({
+      ...prev,
+      incomes: [
+        {
+          id: incomeId,
+          type: 'salary',
+          category: 'Monthly Salary',
+          monthKey: entry.monthKey,
+          receivedDate: entry.expectedDate <= today ? entry.expectedDate : today,
+          title: entry.title,
+          currency: entry.currency,
+          exchangeRateToBase: getCurrentRateToAed(entry.currency, prev.currencies),
+          basicSalary: entry.amount,
+          allowances: 0,
+          totalAmount: entry.amount,
+          accountId: entry.accountId,
+          isRecurring: true,
+          notes: entry.notes || 'Received from scheduled expected salary',
+          createdAt: now,
+        },
+        ...prev.incomes,
+      ],
+      upcomingSalaries: (prev.upcomingSalaries || []).map((us) =>
+        us.id === entry.id ? { ...us, status: 'received' as const, receivedIncomeId: incomeId } : us
+      ),
+      auditLogs: withAudit(
+        prev,
+        'update',
+        'upcoming_salary',
+        entry.id,
+        `Marked salary received: ${entry.title} (${entry.currency} ${entry.amount})`
+      ),
+    }));
+    showToast('Salary marked Received and added to your cash balance.');
+  };
+
+  const handleRevertSalaryPending = (entry: UpcomingSalary) => {
+    setPendingConfirm({
+      title: `Revert "${entry.title}" to Pending?`,
+      message:
+        'This removes the linked salary income record and deducts it back from your cash balance.',
+      confirmLabel: 'Revert to Pending',
+      variant: 'primary',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          incomes: entry.receivedIncomeId
+            ? prev.incomes.filter((i) => i.id !== entry.receivedIncomeId)
+            : prev.incomes,
+          upcomingSalaries: (prev.upcomingSalaries || []).map((us) =>
+            us.id === entry.id ? { ...us, status: 'pending' as const, receivedIncomeId: undefined } : us
+          ),
+          auditLogs: withAudit(
+            prev,
+            'update',
+            'upcoming_salary',
+            entry.id,
+            `Reverted salary to pending: ${entry.title}`
+          ),
+        }));
+        setPendingConfirm(null);
+        showToast('Salary reverted to Pending.');
       },
     });
   };
@@ -1274,10 +1400,12 @@ export default function App() {
               state={state}
               snapshot={snapshot}
               onNavigate={setActiveNav}
-              onPayEmi={(loan) => {
+              onPayEmi={(loan, targetBillingMonth) => {
                 setEditingEmiPayment(null);
+                setPayEmiDefaultMonth(targetBillingMonth || state.selectedMonth);
                 setPayEmiLoan(loan);
               }}
+              onMarkSalaryReceived={handleMarkSalaryReceived}
               onQuickAddIncome={() => {
                 setActiveNav('income');
                 setOpenIncomeModalSignal((s) => s + 1);
@@ -1336,6 +1464,7 @@ export default function App() {
               onDeleteLoan={handleRequestDeleteLoan}
               onPayEmi={(loan) => {
                 setEditingEmiPayment(null);
+                setPayEmiDefaultMonth(state.selectedMonth);
                 setPayEmiLoan(loan);
               }}
             />
@@ -1344,13 +1473,16 @@ export default function App() {
           {activeNav === 'emi-payments' && (
             <EmiPaymentsView
               state={state}
+              snapshot={snapshot}
               computedLoans={snapshot.computedLoans}
-              onPayEmi={(loan) => {
+              onPayEmi={(loan, targetBillingMonth) => {
                 setEditingEmiPayment(null);
+                setPayEmiDefaultMonth(targetBillingMonth || state.selectedMonth);
                 setPayEmiLoan(loan);
               }}
               onEditEmiPayment={(payment, loan) => {
                 setEditingEmiPayment(payment);
+                setPayEmiDefaultMonth(payment.billingMonth);
                 setPayEmiLoan(loan);
               }}
               onDeleteEmiPayment={handleRequestDeleteEmiPayment}
@@ -1363,6 +1495,10 @@ export default function App() {
               openModalSignal={openIncomeModalSignal}
               onSaveIncome={handleSaveIncome}
               onDeleteIncome={handleRequestDeleteIncome}
+              onSaveUpcomingSalary={handleSaveUpcomingSalary}
+              onDeleteUpcomingSalary={handleDeleteUpcomingSalary}
+              onMarkSalaryReceived={handleMarkSalaryReceived}
+              onRevertSalaryPending={handleRevertSalaryPending}
               onSelectMonth={(m) => setState((prev) => ({ ...prev, selectedMonth: m }))}
             />
           )}
@@ -1600,13 +1736,14 @@ export default function App() {
       <PayEmiModal
         open={Boolean(payEmiLoan)}
         loan={payEmiLoan}
-        defaultMonth={state.selectedMonth}
+        defaultMonth={payEmiDefaultMonth || state.selectedMonth}
         allPayments={state.emiPayments}
         accounts={state.accounts}
         currencies={state.currencies}
         editingPayment={editingEmiPayment}
         onClose={() => {
           setPayEmiLoan(null);
+          setPayEmiDefaultMonth(null);
           setEditingEmiPayment(null);
         }}
         onSubmit={handleSaveEmiPayment}

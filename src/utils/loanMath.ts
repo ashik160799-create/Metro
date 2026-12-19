@@ -1,7 +1,16 @@
-import { EmiPayment, Loan, LoanComputed } from '../types/finance';
+import { EmiPayment, EmiStatus, Loan, LoanComputed } from '../types/finance';
 
 export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export function getTodayDateString(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export function getDueDateForMonth(monthKey: string, dueDay: number): string {
+  return getDefaultPaymentDateForMonth(monthKey, dueDay);
 }
 
 /**
@@ -22,6 +31,57 @@ export function calculateMonthlyEmi(
   const factor = Math.pow(1 + r, tenureMonths);
   const emi = (principal * r * factor) / (factor - 1);
   return round2(emi);
+}
+
+/**
+ * Solve the exact reducing-balance annual interest rate (%) given:
+ * - principal (original loan amount)
+ * - monthlyEmi (per month EMI)
+ * - tenureMonths (number of months)
+ * Uses bisection for guaranteed convergence and high precision.
+ * Returns 0 if total repayment <= principal.
+ */
+export function calculateAnnualInterestRate(
+  principal: number,
+  monthlyEmi: number,
+  tenureMonths: number
+): number {
+  if (principal <= 0 || monthlyEmi <= 0 || tenureMonths <= 0) return 0;
+
+  const totalPayment = monthlyEmi * tenureMonths;
+  if (totalPayment <= principal + 0.01) return 0;
+
+  const emiAtMonthlyRate = (r: number): number => {
+    if (r <= 0) return principal / tenureMonths;
+    const factor = Math.pow(1 + r, tenureMonths);
+    if (!Number.isFinite(factor)) return monthlyEmi + 1;
+    return (principal * r * factor) / (factor - 1);
+  };
+
+  let low = 0;
+  let high = 0.01; // 12% annual
+  while (emiAtMonthlyRate(high) < monthlyEmi && high < 10) {
+    high *= 2;
+  }
+
+  if (emiAtMonthlyRate(high) < monthlyEmi) {
+    return round2(high * 12 * 100);
+  }
+
+  for (let i = 0; i < 100; i++) {
+    const mid = (low + high) / 2;
+    const guess = emiAtMonthlyRate(mid);
+    if (Math.abs(guess - monthlyEmi) < 1e-9) {
+      return round2(mid * 12 * 100);
+    }
+    if (guess < monthlyEmi) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+
+  return round2(((low + high) / 2) * 12 * 100);
 }
 
 /**
@@ -114,7 +174,12 @@ export function simulatePriorPayments(
  * Deterministically compute live loan metrics from the loan definition + recorded EMI payments.
  * Editing or deleting any EMI payment automatically recalculates the exact state with zero drift.
  */
-export function computeLoanState(loan: Loan, allPayments: EmiPayment[]): LoanComputed {
+export function computeLoanState(
+  loan: Loan,
+  allPayments: EmiPayment[],
+  selectedMonth?: string,
+  todayStr: string = getTodayDateString()
+): LoanComputed {
   const loanPayments = allPayments.filter((p) => p.loanId === loan.id);
 
   const recordedPrincipal = loanPayments.reduce((sum, p) => sum + p.principalComponent, 0);
@@ -141,6 +206,29 @@ export function computeLoanState(loan: Loan, allPayments: EmiPayment[]): LoanCom
 
   const status: 'Active' | 'Closed' = outstandingBalance <= 0.01 ? 'Closed' : 'Active';
 
+  const activeMonth = selectedMonth || todayStr.slice(0, 7);
+  const selectedMonthDueDate = getDueDateForMonth(activeMonth, loan.emiDueDay);
+
+  let selectedMonthEmiStatus: EmiStatus | 'Closed' = 'Closed';
+  if (status === 'Active') {
+    const paidForMonth = isLoanEmiPaidForMonth(loan.id, activeMonth, allPayments);
+    if (paidForMonth) {
+      selectedMonthEmiStatus = 'Paid';
+    } else if (selectedMonthDueDate === todayStr) {
+      selectedMonthEmiStatus = 'Due Today';
+    } else if (selectedMonthDueDate < todayStr && activeMonth >= getMonthKeyFromDate(loan.emiStartDate)) {
+      selectedMonthEmiStatus = 'Overdue';
+    } else {
+      selectedMonthEmiStatus = 'Upcoming';
+    }
+  }
+
+  let nextEmiDueDate: string | null = null;
+  if (status === 'Active') {
+    const nextUnpaid = findNextUnpaidInstallment(loan, allPayments);
+    nextEmiDueDate = nextUnpaid?.dueDate ?? null;
+  }
+
   return {
     ...loan,
     emisPaid,
@@ -152,6 +240,9 @@ export function computeLoanState(loan: Loan, allPayments: EmiPayment[]): LoanCom
     progressPercent,
     status,
     nextInstallmentNumber: emisPaid + 1,
+    nextEmiDueDate,
+    selectedMonthDueDate,
+    selectedMonthEmiStatus,
   };
 }
 
@@ -317,3 +408,100 @@ export function isLoanEmiPaidForMonth(
     (p) => p.loanId === loanId && p.billingMonth === monthKey && (p.paymentType || 'emi') === 'emi'
   );
 }
+
+/**
+ * Find the earliest unpaid scheduled installment month for an active loan.
+ */
+export function findNextUnpaidInstallment(
+  loan: Loan,
+  allPayments: EmiPayment[]
+): { billingMonth: string; dueDate: string; installmentNumber: number } | null {
+  const startMonth = getMonthKeyFromDate(loan.emiStartDate);
+  const firstTrackMonth = addMonthsToMonthKey(startMonth, Math.max(0, loan.initialEmisPaid || 0));
+  const paidMonths = new Set(
+    allPayments
+      .filter((p) => p.loanId === loan.id && (p.paymentType || 'emi') === 'emi')
+      .map((p) => p.billingMonth)
+  );
+  const totalCheck = Math.max(loan.totalTenure + 12, 24);
+  for (let offset = 0; offset < totalCheck; offset++) {
+    const mk = addMonthsToMonthKey(firstTrackMonth, offset);
+    if (!paidMonths.has(mk)) {
+      return {
+        billingMonth: mk,
+        dueDate: getDueDateForMonth(mk, loan.emiDueDay),
+        installmentNumber: (loan.initialEmisPaid || 0) + offset + 1,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Return the scheduled EMI row for a specific loan and future/current month
+ * from the reducing-balance amortization schedule.
+ */
+export function getScheduledEmiForMonth(
+  loan: Loan,
+  allPayments: EmiPayment[],
+  monthKey: string
+): AmortizationRow | null {
+  const schedule = buildAmortizationSchedule(loan, allPayments);
+  return schedule.find((row) => row.monthKey === monthKey) || null;
+}
+
+/**
+ * Collect all genuinely overdue (unpaid, past due date) scheduled installments for a loan.
+ */
+export function getOverdueInstallmentsForLoan(
+  loan: LoanComputed,
+  allPayments: EmiPayment[],
+  todayStr: string = getTodayDateString()
+): { billingMonth: string; dueDate: string; installmentNumber: number; amount: number; principal: number; interest: number }[] {
+  if (loan.status !== 'Active' || loan.outstandingBalance <= 0.01) return [];
+
+  const startMonth = getMonthKeyFromDate(loan.emiStartDate);
+  const firstTrackMonth = addMonthsToMonthKey(startMonth, Math.max(0, loan.initialEmisPaid || 0));
+  const currentMonth = todayStr.slice(0, 7);
+  if (firstTrackMonth > currentMonth) return [];
+
+  const paidMonths = new Set(
+    allPayments
+      .filter((p) => p.loanId === loan.id && (p.paymentType || 'emi') === 'emi')
+      .map((p) => p.billingMonth)
+  );
+
+  const overdue: {
+    billingMonth: string;
+    dueDate: string;
+    installmentNumber: number;
+    amount: number;
+    principal: number;
+    interest: number;
+  }[] = [];
+
+  let cursorBalance = loan.outstandingBalance;
+  const maxMonths = 36; // safety cap
+  for (let offset = 0; offset < maxMonths && cursorBalance > 0.01; offset++) {
+    const mk = addMonthsToMonthKey(firstTrackMonth, offset);
+    if (mk > currentMonth) break;
+    if (paidMonths.has(mk)) continue;
+
+    const dueDate = getDueDateForMonth(mk, loan.emiDueDay);
+    if (dueDate < todayStr && dueDate >= loan.emiStartDate) {
+      const split = calculateEmiSplit(cursorBalance, loan.interestRate, loan.monthlyEmi);
+      overdue.push({
+        billingMonth: mk,
+        dueDate,
+        installmentNumber: (loan.initialEmisPaid || 0) + offset + 1,
+        amount: split.totalAmount,
+        principal: split.principalComponent,
+        interest: split.interestComponent,
+      });
+      cursorBalance = round2(Math.max(0, cursorBalance - split.principalComponent));
+    }
+  }
+
+  return overdue;
+}
+

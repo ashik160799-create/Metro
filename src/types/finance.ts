@@ -83,6 +83,25 @@ export interface Loan {
   createdAt: string;
 }
 
+export type EmiStatus = 'Paid' | 'Upcoming' | 'Due Today' | 'Overdue';
+
+export interface EmiScheduleItem {
+  id: string;
+  loanId: string;
+  loanName: string;
+  lender: string;
+  currency: CurrencyCode;
+  billingMonth: string; // YYYY-MM
+  dueDate: string; // YYYY-MM-DD
+  installmentNumber: number;
+  amount: number;
+  principalComponent: number;
+  interestComponent: number;
+  convertedAmount: number;
+  status: EmiStatus;
+  paidPayment?: EmiPayment;
+}
+
 export interface LoanComputed extends Loan {
   emisPaid: number;
   emisRemaining: number;
@@ -93,6 +112,28 @@ export interface LoanComputed extends Loan {
   progressPercent: number;
   status: 'Active' | 'Closed';
   nextInstallmentNumber: number;
+  nextEmiDueDate: string | null;
+  selectedMonthDueDate: string;
+  selectedMonthEmiStatus: EmiStatus | 'Closed';
+}
+
+export type SalaryStatus = 'pending' | 'received';
+
+export interface UpcomingSalary {
+  id: string;
+  title: string;
+  /** YYYY-MM month this expected salary belongs to */
+  monthKey: string;
+  /** YYYY-MM-DD expected receipt date */
+  expectedDate: string;
+  amount: number;
+  currency: CurrencyCode;
+  status: SalaryStatus;
+  accountId?: string;
+  /** Linked IncomeEntry id created when marked as received */
+  receivedIncomeId?: string;
+  notes?: string;
+  createdAt: string;
 }
 
 export type EmiPaymentType = 'emi' | 'partial' | 'extra_principal' | 'early_settlement';
@@ -398,6 +439,7 @@ export interface FinanceState {
   creditCards: CreditCard[];
   creditCardTransactions: CreditCardTransaction[];
   incomes: IncomeEntry[];
+  upcomingSalaries: UpcomingSalary[];
   expenses: ExpenseEntry[];
   budgets: BudgetLimit[];
   savingsGoals: SavingsGoal[];
