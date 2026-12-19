@@ -1,0 +1,584 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  Check,
+  Cloud,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Lock,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
+import { CurrencyCode, FinanceState, NotificationPrefs, UserProfile } from '../types/finance';
+import { formatMoney } from '../utils/currency';
+import { downloadJsonBackup, exportToExcel, exportToPdf } from '../utils/exportTools';
+import { PWAInstallButton } from './SecurityAndPwa';
+
+interface ProfileViewProps {
+  state: FinanceState;
+  authUser: FirebaseUser | null;
+  hasPin: boolean;
+  isSyncing: boolean;
+  lastSyncedAt: string | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onManualSync: () => void;
+  onSetPin: (pin: string | null) => Promise<void>;
+  onLockNow: () => void;
+  onDeleteAccount: () => void;
+  onSaveProfile: (profile: UserProfile, dashboardCurrency: CurrencyCode) => void;
+  onPreviewIntro: () => void;
+  onRestoreBackup: (jsonText: string) => void;
+  onRequestResetSample: () => void;
+  onRequestClearData: () => void;
+}
+
+export function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'MF';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function getAvatarBgClass(color: UserProfile['avatarColor']): string {
+  switch (color) {
+    case 'emerald':
+      return 'bg-emerald-600 text-white';
+    case 'teal':
+      return 'bg-teal-700 text-white';
+    case 'slate':
+      return 'bg-slate-700 text-white';
+    case 'navy':
+    default:
+      return 'bg-[#0B1F3A] text-white';
+  }
+}
+
+export const ProfileView: React.FC<ProfileViewProps> = ({
+  state,
+  authUser,
+  hasPin,
+  isSyncing,
+  lastSyncedAt,
+  onSignIn,
+  onSignOut,
+  onManualSync,
+  onSetPin,
+  onLockNow,
+  onDeleteAccount,
+  onSaveProfile,
+  onPreviewIntro,
+  onRestoreBackup,
+  onRequestResetSample,
+  onRequestClearData,
+}) => {
+  const [fullName, setFullName] = useState(state.profile.fullName);
+  const [email, setEmail] = useState(state.profile.email);
+  const [occupation, setOccupation] = useState(state.profile.occupation);
+  const [avatarColor, setAvatarColor] = useState<UserProfile['avatarColor']>(state.profile.avatarColor);
+  const [dashboardCurrency, setDashboardCurrency] = useState<CurrencyCode>(state.dashboardCurrency);
+  const [defaultExpenseCurrency, setDefaultExpenseCurrency] = useState<CurrencyCode>(
+    state.profile.defaultExpenseCurrency || state.dashboardCurrency
+  );
+  const [salaryPayDay, setSalaryPayDay] = useState(String(state.profile.salaryPayDay || 1));
+  const [monthlySavingsGoal, setMonthlySavingsGoal] = useState(
+    String(state.profile.monthlySavingsGoal || 0)
+  );
+  const [showIntroOnStartup, setShowIntroOnStartup] = useState(state.profile.showIntroOnStartup);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(state.profile.notificationPrefs);
+  const [savedIndicator, setSavedIndicator] = useState(false);
+
+  // PIN form
+  const [newPin, setNewPin] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setFullName(state.profile.fullName);
+    setEmail(state.profile.email);
+    setOccupation(state.profile.occupation);
+    setAvatarColor(state.profile.avatarColor);
+    setDashboardCurrency(state.dashboardCurrency);
+    setDefaultExpenseCurrency(state.profile.defaultExpenseCurrency || state.dashboardCurrency);
+    setSalaryPayDay(String(state.profile.salaryPayDay || 1));
+    setMonthlySavingsGoal(String(state.profile.monthlySavingsGoal || 0));
+    setShowIntroOnStartup(state.profile.showIntroOnStartup);
+    setNotifPrefs(state.profile.notificationPrefs);
+  }, [state.profile, state.dashboardCurrency]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const payDayNum = Math.min(31, Math.max(1, parseInt(salaryPayDay, 10) || 1));
+    const goalNum = Math.max(0, parseFloat(monthlySavingsGoal) || 0);
+
+    onSaveProfile(
+      {
+        fullName: fullName.trim() || 'MY FINANCE User',
+        email: email.trim(),
+        occupation: occupation.trim() || 'Personal Finance',
+        avatarColor,
+        salaryPayDay: payDayNum,
+        monthlySavingsGoal: goalNum,
+        defaultExpenseCurrency,
+        showIntroOnStartup,
+        notificationPrefs: notifPrefs,
+      },
+      dashboardCurrency
+    );
+    setSavedIndicator(true);
+    setTimeout(() => setSavedIndicator(false), 2200);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') onRestoreBackup(reader.result);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const colorOptions: { id: UserProfile['avatarColor']; label: string; swatch: string }[] = [
+    { id: 'navy', label: 'Navy', swatch: 'bg-[#0B1F3A]' },
+    { id: 'emerald', label: 'Emerald', swatch: 'bg-emerald-600' },
+    { id: 'teal', label: 'Teal', swatch: 'bg-teal-700' },
+    { id: 'slate', label: 'Slate', swatch: 'bg-slate-700' },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold text-[#0B1F3A]">Profile &amp; Settings</h1>
+        <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+          Manage your profile, cloud sync, PIN lock, notification preferences, and backups.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Left: Personal Details & Notification Preferences */}
+        <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-5">
+          <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 space-y-5">
+            <div className="flex items-center gap-4 pb-5 border-b border-slate-100">
+              <div
+                className={`w-16 h-16 rounded-2xl flex items-center justify-center font-display text-xl font-bold shrink-0 ${getAvatarBgClass(
+                  avatarColor
+                )}`}
+              >
+                {getInitials(fullName)}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-[#0B1F3A] truncate">
+                  {fullName.trim() || 'MY FINANCE User'}
+                </h2>
+                <p className="text-xs text-slate-600 truncate">
+                  {occupation.trim() || 'Personal Finance'}
+                  {email.trim() ? ` · ${email.trim()}` : ''}
+                </p>
+                <div className="mt-2.5 flex items-center gap-2">
+                  {colorOptions.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setAvatarColor(c.id)}
+                      aria-label={`Choose ${c.label} color`}
+                      className={`w-7 h-7 rounded-full ${c.swatch} flex items-center justify-center transition-transform ${
+                        avatarColor === c.id ? 'ring-2 ring-offset-2 ring-emerald-600 scale-105' : ''
+                      }`}
+                    >
+                      {avatarColor === c.id && <Check className="w-3.5 h-3.5 text-white" />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Your Name</label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                  className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Email</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Occupation</label>
+                <input
+                  type="text"
+                  value={occupation}
+                  onChange={(e) => setOccupation(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                  Usual Salary Day (1–31)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="31"
+                  value={salaryPayDay}
+                  onChange={(e) => setSalaryPayDay(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                  Main Dashboard Currency
+                </label>
+                <select
+                  value={dashboardCurrency}
+                  onChange={(e) => setDashboardCurrency(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold"
+                >
+                  {state.currencies.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                  Default Expense Currency
+                </label>
+                <select
+                  value={defaultExpenseCurrency}
+                  onChange={(e) => setDefaultExpenseCurrency(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold"
+                >
+                  {state.currencies.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                Monthly Savings Goal ({dashboardCurrency})
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="10"
+                value={monthlySavingsGoal}
+                onChange={(e) => setMonthlySavingsGoal(e.target.value)}
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm"
+              />
+              <p className="text-xs text-slate-500 mt-1">
+                Target:{' '}
+                <span className="font-num font-bold text-emerald-700">
+                  {formatMoney(parseFloat(monthlySavingsGoal) || 0, dashboardCurrency, state.currencies, {
+                    hideDecimalsIfWhole: true,
+                  })}
+                </span>
+              </p>
+            </div>
+
+            {/* Notification Preferences */}
+            <div className="pt-4 border-t border-slate-100 space-y-2.5">
+              <h3 className="text-sm font-bold text-[#0B1F3A] flex items-center gap-2">
+                <Bell className="w-4 h-4 text-emerald-700" />
+                Notification Preferences
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(
+                  [
+                    ['upcomingEmi', 'Upcoming loan EMI'],
+                    ['overdueEmi', 'Overdue loan EMI'],
+                    ['creditCardDue', 'Credit card payment due'],
+                    ['budgetExceeded', 'Monthly budget exceeded'],
+                    ['salaryReceived', 'Monthly salary recorded'],
+                    ['savingsProgress', 'Savings goal progress'],
+                  ] as [keyof NotificationPrefs, string][]
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2.5 text-xs font-medium text-[#0B1F3A] cursor-pointer py-1">
+                    <input
+                      type="checkbox"
+                      checked={notifPrefs[key]}
+                      onChange={(e) =>
+                        setNotifPrefs((prev) => ({ ...prev, [key]: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-emerald-600 rounded"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showIntroOnStartup}
+                  onChange={(e) => setShowIntroOnStartup(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span className="text-xs font-semibold text-[#0B1F3A]">
+                  Show welcome screen on startup
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+              >
+                {savedIndicator ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+                <span>{savedIndicator ? 'Saved!' : 'Save Settings'}</span>
+              </button>
+            </div>
+          </section>
+        </form>
+
+        {/* Right Column: Cloud Sync, PIN Security, PWA Install, Backups */}
+        <div className="lg:col-span-5 space-y-5">
+          {/* Cloud Account & Sync */}
+          <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-emerald-700" />
+              <h2 className="text-base font-bold text-[#0B1F3A]">Cloud Account &amp; Sync</h2>
+            </div>
+
+            {authUser ? (
+              <>
+                <p className="text-xs text-slate-600">
+                  Signed in as <strong className="text-[#0B1F3A]">{authUser.email}</strong>. Your records automatically save locally and sync privately to your cloud account.
+                </p>
+                {lastSyncedAt && (
+                  <p className="text-[11px] text-slate-500">
+                    Last synced: {new Date(lastSyncedAt).toLocaleTimeString()}
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onManualSync}
+                    disabled={isSyncing}
+                    className="min-h-[44px] px-3 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 hover:bg-slate-50 text-[#0B1F3A] text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-slate-600">
+                  Sign in with Google to enable private cloud backup and cross-device sync for all your financial records.
+                </p>
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+                >
+                  <LogIn className="w-4 h-4 text-emerald-400" />
+                  <span>Sign in with Google</span>
+                </button>
+              </>
+            )}
+          </section>
+
+          {/* PIN Lock Security */}
+          <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-emerald-700" />
+                <h2 className="text-base font-bold text-[#0B1F3A]">App PIN Lock</h2>
+              </div>
+              {hasPin && (
+                <button
+                  type="button"
+                  onClick={onLockNow}
+                  className="text-xs font-bold text-emerald-700 hover:text-emerald-800"
+                >
+                  Lock Now
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-slate-600">
+              {hasPin
+                ? 'PIN lock is enabled. Enter a new 4–6 digit PIN to change it, or disable PIN lock.'
+                : 'Protect your private financial data on this device with a 4–6 digit PIN.'}
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                placeholder="4–6 digits"
+                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm"
+              />
+              <button
+                type="button"
+                disabled={pinBusy || newPin.length < 4}
+                onClick={async () => {
+                  setPinBusy(true);
+                  try {
+                    await onSetPin(newPin);
+                    setNewPin('');
+                  } finally {
+                    setPinBusy(false);
+                  }
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#0B1F3A] disabled:bg-slate-300 text-white text-xs font-bold"
+              >
+                {hasPin ? 'Change PIN' : 'Set PIN'}
+              </button>
+            </div>
+            {hasPin && (
+              <button
+                type="button"
+                disabled={pinBusy}
+                onClick={async () => {
+                  setPinBusy(true);
+                  try {
+                    await onSetPin(null);
+                  } finally {
+                    setPinBusy(false);
+                  }
+                }}
+                className="text-xs font-semibold text-red-600 hover:underline"
+              >
+                Remove PIN Lock
+              </button>
+            )}
+          </section>
+
+          {/* Install App & Welcome Screen */}
+          <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-2.5">
+            <h2 className="text-base font-bold text-[#0B1F3A]">App &amp; Onboarding</h2>
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={onPreviewIntro}
+              className="w-full min-h-[44px] px-4 py-2 rounded-2xl border border-slate-200 hover:bg-slate-50 text-xs sm:text-sm font-bold text-[#0B1F3A] inline-flex items-center justify-center gap-2"
+            >
+              <Eye className="w-4 h-4 text-emerald-700" />
+              <span>View Welcome Screen</span>
+            </button>
+          </section>
+
+          {/* Exports, Backups & Account Deletion */}
+          <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+            <h2 className="text-base font-bold text-[#0B1F3A]">Exports, Backup &amp; Data</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => exportToExcel(state)}
+                className="min-h-[44px] px-3 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportToPdf(state)}
+                className="min-h-[44px] px-3 py-2 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <FileText className="w-4 h-4" />
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadJsonBackup(state)}
+                className="min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 hover:bg-slate-50 text-[#0B1F3A] text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-4 h-4 text-emerald-700" />
+                <span>Save Backup</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 hover:bg-slate-50 text-[#0B1F3A] text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Upload className="w-4 h-4 text-emerald-700" />
+                <span>Restore</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </div>
+
+            <div className="pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={onRequestResetSample}
+                className="min-h-[42px] px-3 py-2 rounded-2xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Sample Data</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRequestClearData}
+                className="min-h-[42px] px-3 py-2 rounded-2xl border border-red-200 hover:bg-red-50 text-red-600 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Local</span>
+              </button>
+            </div>
+
+            {authUser && (
+              <button
+                type="button"
+                onClick={onDeleteAccount}
+                className="w-full min-h-[42px] px-3 py-2 rounded-2xl border border-red-200 bg-red-50/50 hover:bg-red-50 text-red-700 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <ShieldAlert className="w-4 h-4" />
+                <span>Delete Cloud Account Data</span>
+              </button>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};

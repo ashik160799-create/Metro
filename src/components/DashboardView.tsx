@@ -1,0 +1,859 @@
+import React, { useMemo } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Banknote,
+  Building2,
+  CalendarCheck,
+  CreditCard as CreditCardIcon,
+  Landmark,
+  PiggyBank,
+  Plus,
+  Receipt,
+  Target,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { FinanceState, LoanComputed, NavSection } from '../types/finance';
+import { convertCurrency, formatMoney } from '../utils/currency';
+import { addMoney, percentOf, roundMoney, sumMoney } from '../utils/decimal';
+import { FinancialSnapshot } from '../utils/financeEngine';
+import { formatMonthLabel } from '../utils/loanMath';
+
+interface DashboardViewProps {
+  state: FinanceState;
+  snapshot: FinancialSnapshot;
+  onNavigate: (nav: NavSection) => void;
+  onPayEmi: (loan: LoanComputed) => void;
+  onQuickAddIncome: () => void;
+  onQuickAddExpense: () => void;
+  onQuickAddLoan: () => void;
+  onQuickAddTransfer: () => void;
+  onQuickAddSavings: () => void;
+}
+
+const CHART_COLORS = ['#059669', '#0B1F3A', '#DC2626', '#0D9488', '#334155', '#64748B', '#10B981', '#475569'];
+
+function shiftMonthKey(monthKey: string, offset: number): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  const d = new Date(y || 2026, (m || 1) - 1 + offset, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  state,
+  snapshot,
+  onNavigate,
+  onPayEmi,
+  onQuickAddIncome,
+  onQuickAddExpense,
+  onQuickAddLoan,
+  onQuickAddTransfer,
+  onQuickAddSavings,
+}) => {
+  const dashCurr = state.dashboardCurrency;
+  const monthKey = state.selectedMonth;
+  const monthLabel = formatMonthLabel(monthKey);
+  const shortMonth = monthLabel.split(' ')[0] || monthLabel;
+
+  const upcomingEmis = useMemo(() => {
+    const paidIds = new Set(
+      state.emiPayments.filter((p) => p.billingMonth === monthKey).map((p) => p.loanId)
+    );
+    return snapshot.computedLoans
+      .filter((l) => l.status === 'Active' && !paidIds.has(l.id))
+      .sort((a, b) => a.emiDueDay - b.emiDueDay);
+  }, [snapshot.computedLoans, state.emiPayments, monthKey]);
+
+  const firstPayableLoan = upcomingEmis[0] || snapshot.computedLoans.find((l) => l.status === 'Active');
+
+  const upcomingCards = useMemo(
+    () =>
+      snapshot.computedCards
+        .filter((c) => c.outstandingBalance > 0)
+        .sort((a, b) => a.paymentDueDay - b.paymentDueDay),
+    [snapshot.computedCards]
+  );
+
+  // 6-Month Income vs Expense chart data
+  const sixMonthData = useMemo(() => {
+    const keys = [-5, -4, -3, -2, -1, 0].map((offset) => shiftMonthKey(monthKey, offset));
+    return keys.map((mk) => {
+      const inc = sumMoney(
+        state.incomes
+          .filter((i) => i.monthKey === mk)
+          .map((i) => roundMoney(convertCurrency(i.totalAmount, i.currency, dashCurr, state.currencies)))
+      );
+      const exp = sumMoney(
+        state.expenses
+          .filter((e) => e.monthKey === mk)
+          .map((e) => roundMoney(convertCurrency(e.amount, e.currency, dashCurr, state.currencies)))
+      );
+      const ccExp = sumMoney(
+        state.creditCardTransactions
+          .filter((t) => t.monthKey === mk && t.txType === 'purchase')
+          .map((t) => roundMoney(convertCurrency(t.amount, t.currency, dashCurr, state.currencies)))
+      );
+      const emi = sumMoney(
+        state.emiPayments
+          .filter((p) => p.billingMonth === mk)
+          .map((p) => roundMoney(convertCurrency(p.totalAmount, p.currency, dashCurr, state.currencies)))
+      );
+      return {
+        label: formatMonthLabel(mk).split(' ')[0],
+        income: inc,
+        expenses: addMoney(addMoney(exp, ccExp), emi),
+      };
+    });
+  }, [monthKey, state.incomes, state.expenses, state.creditCardTransactions, state.emiPayments, dashCurr, state.currencies]);
+
+  const recentTransactions = snapshot.unifiedTransactions.slice(0, 6);
+
+  return (
+    <div className="space-y-5">
+      {/* HERO: Net Worth & Quick Actions */}
+      <section className="bg-[#0B1F3A] text-white rounded-3xl p-5 sm:p-6 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              MY FINANCE DASHBOARD · {monthLabel}
+            </p>
+            <p className="text-xs text-slate-300 mt-1">Net Worth (Assets minus Liabilities)</p>
+            <p
+              className={`font-num text-3xl sm:text-4xl font-bold tracking-tight mt-1 ${
+                snapshot.netWorth >= 0 ? 'text-white' : 'text-red-300'
+              }`}
+            >
+              {formatMoney(snapshot.netWorth, dashCurr, state.currencies, {
+                hideDecimalsIfWhole: true,
+              })}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:min-w-[260px]">
+            <div className="rounded-2xl bg-white/10 px-3.5 py-2.5">
+              <p className="text-[11px] text-slate-300">Total Assets</p>
+              <p className="font-num text-sm sm:text-base font-bold text-emerald-300 mt-0.5">
+                {formatMoney(snapshot.totalAssets, dashCurr, state.currencies, {
+                  hideDecimalsIfWhole: true,
+                })}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white/10 px-3.5 py-2.5">
+              <p className="text-[11px] text-slate-300">Total Liabilities</p>
+              <p className="font-num text-sm sm:text-base font-bold text-red-300 mt-0.5">
+                {formatMoney(snapshot.totalLiabilities, dashCurr, state.currencies, {
+                  hideDecimalsIfWhole: true,
+                })}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 6 Quick Action Buttons */}
+        <div className="mt-5 grid grid-cols-3 sm:grid-cols-6 gap-2">
+          <button
+            type="button"
+            onClick={onQuickAddIncome}
+            className="min-h-[46px] px-2.5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 active:scale-[0.98] text-white text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Add Income</span>
+          </button>
+          <button
+            type="button"
+            onClick={onQuickAddExpense}
+            className="min-h-[46px] px-2.5 py-2.5 rounded-2xl bg-white text-[#0B1F3A] hover:bg-slate-100 active:scale-[0.98] text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all"
+          >
+            <Receipt className="w-4 h-4 text-red-600 shrink-0" />
+            <span>Add Expense</span>
+          </button>
+          <button
+            type="button"
+            onClick={onQuickAddLoan}
+            className="min-h-[46px] px-2.5 py-2.5 rounded-2xl bg-white/12 hover:bg-white/20 active:scale-[0.98] text-white text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all"
+          >
+            <Landmark className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>Add Loan</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => (firstPayableLoan ? onPayEmi(firstPayableLoan) : onNavigate('loans'))}
+            className="min-h-[46px] px-2.5 py-2.5 rounded-2xl bg-white/12 hover:bg-white/20 active:scale-[0.98] text-white text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all"
+          >
+            <CalendarCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>Pay EMI</span>
+          </button>
+          <button
+            type="button"
+            onClick={onQuickAddTransfer}
+            className="min-h-[46px] px-2.5 py-2.5 rounded-2xl bg-white/12 hover:bg-white/20 active:scale-[0.98] text-white text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all"
+          >
+            <ArrowLeftRight className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>Transfer</span>
+          </button>
+          <button
+            type="button"
+            onClick={onQuickAddSavings}
+            className="min-h-[46px] px-2.5 py-2.5 rounded-2xl bg-white/12 hover:bg-white/20 active:scale-[0.98] text-white text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all"
+          >
+            <PiggyBank className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>Add Savings</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 8 Core Financial Summary Cards (A through H) */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" aria-label="Financial summary cards">
+        {/* A. Total Income */}
+        <button
+          type="button"
+          onClick={() => onNavigate('income')}
+          className="bg-white border border-slate-200 hover:border-emerald-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Income</span>
+            <Banknote className="w-4 h-4 text-emerald-600 shrink-0" />
+          </div>
+          <p className="font-num text-lg sm:text-xl font-bold text-emerald-700 mt-1.5 truncate">
+            {formatMoney(snapshot.totalMonthIncome, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">{shortMonth} salary &amp; extra</p>
+        </button>
+
+        {/* B. Total Expenses */}
+        <button
+          type="button"
+          onClick={() => onNavigate('expenses')}
+          className="bg-white border border-slate-200 hover:border-red-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Expenses</span>
+            <Receipt className="w-4 h-4 text-red-600 shrink-0" />
+          </div>
+          <p className="font-num text-lg sm:text-xl font-bold text-red-600 mt-1.5 truncate">
+            {formatMoney(snapshot.totalMonthExpenses, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Incl. card spends &amp; EMIs</p>
+        </button>
+
+        {/* C. Total Savings */}
+        <button
+          type="button"
+          onClick={() => onNavigate('savings')}
+          className="bg-white border border-slate-200 hover:border-emerald-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Savings</span>
+            <PiggyBank className="w-4 h-4 text-emerald-600 shrink-0" />
+          </div>
+          <p className="font-num text-lg sm:text-xl font-bold text-emerald-700 mt-1.5 truncate">
+            {formatMoney(snapshot.totalSavingsBalance, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {snapshot.computedSavings.length} goal{snapshot.computedSavings.length === 1 ? '' : 's'}
+          </p>
+        </button>
+
+        {/* D. Available Balance */}
+        <button
+          type="button"
+          onClick={() => onNavigate('accounts')}
+          className="bg-white border border-slate-200 hover:border-slate-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Available Balance</span>
+            <Wallet className="w-4 h-4 text-[#0B1F3A] shrink-0" />
+          </div>
+          <p
+            className={`font-num text-lg sm:text-xl font-bold mt-1.5 truncate ${
+              snapshot.availableBalance >= 0 ? 'text-[#0B1F3A]' : 'text-red-600'
+            }`}
+          >
+            {formatMoney(snapshot.availableBalance, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {snapshot.computedAccounts.length > 0
+              ? `${snapshot.computedAccounts.length} bank & cash accounts`
+              : 'All-time cash balance'}
+          </p>
+        </button>
+
+        {/* E. Total Loan Outstanding */}
+        <button
+          type="button"
+          onClick={() => onNavigate('loans')}
+          className="bg-white border border-slate-200 hover:border-slate-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Loan Outstanding</span>
+            <Landmark className="w-4 h-4 text-[#0B1F3A] shrink-0" />
+          </div>
+          <p className="font-num text-lg sm:text-xl font-bold text-[#0B1F3A] mt-1.5 truncate">
+            {formatMoney(snapshot.totalLoanOutstanding, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {snapshot.computedLoans.filter((l) => l.status === 'Active').length} active loan
+            {snapshot.computedLoans.filter((l) => l.status === 'Active').length === 1 ? '' : 's'}
+          </p>
+        </button>
+
+        {/* F. Credit Card Outstanding */}
+        <button
+          type="button"
+          onClick={() => onNavigate('cards')}
+          className="bg-white border border-slate-200 hover:border-red-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Credit Cards Due</span>
+            <CreditCardIcon className="w-4 h-4 text-red-600 shrink-0" />
+          </div>
+          <p
+            className={`font-num text-lg sm:text-xl font-bold mt-1.5 truncate ${
+              snapshot.totalCreditCardOutstanding > 0 ? 'text-red-600' : 'text-[#0B1F3A]'
+            }`}
+          >
+            {formatMoney(snapshot.totalCreditCardOutstanding, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {snapshot.computedCards.length} card{snapshot.computedCards.length === 1 ? '' : 's'} tracked
+          </p>
+        </button>
+
+        {/* G. Total Investments */}
+        <button
+          type="button"
+          onClick={() => onNavigate('investments')}
+          className="bg-white border border-slate-200 hover:border-emerald-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Investments</span>
+            <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
+          </div>
+          <p className="font-num text-lg sm:text-xl font-bold text-[#0B1F3A] mt-1.5 truncate">
+            {formatMoney(snapshot.totalInvestmentsValue, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p
+            className={`font-num text-[11px] font-semibold mt-0.5 ${
+              snapshot.totalInvestmentsProfit >= 0 ? 'text-emerald-700' : 'text-red-600'
+            }`}
+          >
+            {snapshot.totalInvestmentsProfit >= 0 ? '+' : ''}
+            {formatMoney(snapshot.totalInvestmentsProfit, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}{' '}
+            P/L
+          </p>
+        </button>
+
+        {/* H. Net Worth Card */}
+        <button
+          type="button"
+          onClick={() => onNavigate('reports')}
+          className="bg-slate-100 border border-slate-200 hover:border-slate-300 rounded-3xl p-4 text-left transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#0B1F3A]">Net Worth</span>
+            <Target className="w-4 h-4 text-emerald-700 shrink-0" />
+          </div>
+          <p
+            className={`font-num text-lg sm:text-xl font-bold mt-1.5 truncate ${
+              snapshot.netWorth >= 0 ? 'text-emerald-700' : 'text-red-600'
+            }`}
+          >
+            {formatMoney(snapshot.netWorth, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-600 mt-0.5">Assets minus debt</p>
+        </button>
+      </section>
+
+      {/* Monthly Overview Strip */}
+      <section className="bg-white border border-slate-200 rounded-3xl p-5">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 className="text-base font-bold text-[#0B1F3A]">Monthly Overview · {monthLabel}</h2>
+            <p className="text-xs text-slate-500">Live figures from your saved records</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+            <p className="text-[11px] text-slate-600">Monthly Salary</p>
+            <p className="font-num text-sm font-bold text-emerald-700 mt-0.5">
+              {formatMoney(snapshot.monthlySalary, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+            <p className="text-[11px] text-slate-600">Additional Income</p>
+            <p className="font-num text-sm font-bold text-emerald-700 mt-0.5">
+              {formatMoney(snapshot.additionalIncome, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+            <p className="text-[11px] text-slate-600">Total Expenses</p>
+            <p className="font-num text-sm font-bold text-red-600 mt-0.5">
+              {formatMoney(snapshot.totalMonthExpenses, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+            <p className="text-[11px] text-slate-600">Total EMI Paid</p>
+            <p className="font-num text-sm font-bold text-[#0B1F3A] mt-0.5">
+              {formatMoney(snapshot.totalMonthEmiPaid, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+            <p className="text-[11px] text-slate-600">Savings Added</p>
+            <p className="font-num text-sm font-bold text-emerald-700 mt-0.5">
+              {formatMoney(snapshot.totalMonthSavingsAdded, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70">
+            <p className="text-[11px] font-medium text-emerald-900">Remaining Money</p>
+            <p
+              className={`font-num text-sm font-bold mt-0.5 ${
+                snapshot.remainingMonthMoney >= 0 ? 'text-emerald-700' : 'text-red-600'
+              }`}
+            >
+              {formatMoney(snapshot.remainingMonthMoney, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Charts Row: Income vs Expense + Monthly Expense Categories */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-3xl p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1F3A]">Income vs Expenses</h2>
+              <p className="text-xs text-slate-500">6-month cash flow in {dashCurr}</p>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-slate-600">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600" />
+                Income
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-xs bg-red-500" />
+                Expenses
+              </span>
+            </div>
+          </div>
+          <div className="w-full min-w-0">
+            <ResponsiveContainer width="100%" height={230}>
+              <BarChart data={sixMonthData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#334155' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748B' }} width={52} />
+                <Tooltip
+                  formatter={(v) =>
+                    formatMoney(Number(v) || 0, dashCurr, state.currencies, { hideDecimalsIfWhole: true })
+                  }
+                  contentStyle={{
+                    backgroundColor: '#FFFFFF',
+                    borderRadius: '14px',
+                    border: '1px solid #E2E8F0',
+                    color: '#0B1F3A',
+                    fontSize: '12px',
+                  }}
+                />
+                <Bar dataKey="income" name="Income" fill="#059669" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="expenses" name="Expenses" fill="#DC2626" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+
+        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-3xl p-5 flex flex-col">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1F3A]">Spending by Category</h2>
+              <p className="text-xs text-slate-500">{monthLabel}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('expenses')}
+              className="text-xs font-bold text-emerald-700 hover:text-emerald-800"
+            >
+              Manage
+            </button>
+          </div>
+          {snapshot.expenseCategoryBreakdown.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center py-8 text-center">
+              <p className="text-sm text-slate-500">No expenses logged for {shortMonth} yet.</p>
+              <button
+                type="button"
+                onClick={onQuickAddExpense}
+                className="mt-3 min-h-[40px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-[#0B1F3A]"
+              >
+                + Add First Expense
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3 flex-1">
+              <div className="w-full min-w-0">
+                <ResponsiveContainer width="100%" height={150}>
+                  <BarChart
+                    data={snapshot.expenseCategoryBreakdown.slice(0, 5)}
+                    layout="vertical"
+                    margin={{ top: 0, right: 12, left: 0, bottom: 0 }}
+                  >
+                    <XAxis type="number" hide />
+                    <YAxis
+                      type="category"
+                      dataKey="category"
+                      width={96}
+                      tick={{ fontSize: 11, fill: '#0B1F3A' }}
+                    />
+                    <Tooltip
+                      formatter={(v) =>
+                        formatMoney(Number(v) || 0, dashCurr, state.currencies, {
+                          hideDecimalsIfWhole: true,
+                        })
+                      }
+                      contentStyle={{
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: '12px',
+                        border: '1px solid #E2E8F0',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="amount" radius={[0, 6, 6, 0]}>
+                      {snapshot.expenseCategoryBreakdown.slice(0, 5).map((entry, idx) => (
+                        <Cell key={entry.category} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                {snapshot.expenseCategoryBreakdown.slice(0, 4).map((c) => (
+                  <div key={c.category} className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#0B1F3A] truncate">{c.category}</span>
+                    <span className="font-num font-bold text-slate-700 shrink-0">
+                      {formatMoney(c.amount, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}{' '}
+                      <span className="text-slate-400 font-normal">({c.pct.toFixed(0)}%)</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Upcoming EMIs & Upcoming Credit Card Due Dates */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1F3A]">Upcoming EMI Payments</h2>
+              <p className="text-xs text-slate-500">Unpaid installments for {shortMonth}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('loans')}
+              className="text-xs font-bold text-emerald-700"
+            >
+              All Loans
+            </button>
+          </div>
+          {upcomingEmis.length === 0 ? (
+            <p className="py-5 text-center text-xs text-slate-500">
+              {snapshot.computedLoans.length === 0
+                ? 'No loans added yet.'
+                : `All active EMIs for ${shortMonth} are settled.`}
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {upcomingEmis.map((loan) => (
+                <div
+                  key={loan.id}
+                  className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#0B1F3A] truncate">{loan.name}</p>
+                    <p className="text-xs text-slate-500">
+                      {loan.lender} · Due day {loan.emiDueDay} · {loan.emisRemaining} left
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span className="font-num text-sm font-bold text-[#0B1F3A]">
+                      {formatMoney(loan.monthlyEmi, loan.currency, state.currencies, {
+                        hideDecimalsIfWhole: true,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onPayEmi(loan)}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                    >
+                      PAY EMI
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1F3A]">Credit Card Due Dates</h2>
+              <p className="text-xs text-slate-500">Balances &amp; monthly due days</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('cards')}
+              className="text-xs font-bold text-emerald-700"
+            >
+              Manage Cards
+            </button>
+          </div>
+          {upcomingCards.length === 0 ? (
+            <p className="py-5 text-center text-xs text-slate-500">
+              {snapshot.computedCards.length === 0
+                ? 'No credit cards added yet.'
+                : 'Zero credit card balances due.'}
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {upcomingCards.map((card) => (
+                <div
+                  key={card.id}
+                  className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#0B1F3A] truncate">
+                      {card.bankName} · {card.cardName}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Due day {card.paymentDueDay} · {card.utilizationPct.toFixed(0)}% of limit used
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-num text-sm font-bold text-red-600">
+                      {formatMoney(card.outstandingBalance, card.currency, state.currencies, {
+                        hideDecimalsIfWhole: true,
+                      })}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('cards')}
+                      className="text-[11px] font-bold text-emerald-700 mt-0.5"
+                    >
+                      Pay Bill
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Recent Transactions & Financial Goals Progress */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1F3A]">Recent Transactions</h2>
+              <p className="text-xs text-slate-500">Latest activity across all accounts</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('transactions')}
+              className="text-xs font-bold text-emerald-700"
+            >
+              See All
+            </button>
+          </div>
+          {recentTransactions.length === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-500">
+              No transactions recorded yet. Use the quick buttons above to add your first entry.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {recentTransactions.map((tx) => (
+                <div key={tx.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
+                        tx.direction === 'in'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : tx.direction === 'out'
+                          ? 'bg-red-50 text-red-600'
+                          : 'bg-slate-100 text-[#0B1F3A]'
+                      }`}
+                    >
+                      {tx.direction === 'in' ? (
+                        <ArrowDownLeft className="w-4 h-4" />
+                      ) : tx.direction === 'out' ? (
+                        <ArrowUpRight className="w-4 h-4" />
+                      ) : (
+                        <ArrowLeftRight className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#0B1F3A] truncate">{tx.title}</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {tx.date} · {tx.category}
+                        {tx.accountLabel ? ` · ${tx.accountLabel}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <p
+                    className={`font-num text-sm font-bold shrink-0 ${
+                      tx.direction === 'in'
+                        ? 'text-emerald-700'
+                        : tx.direction === 'out'
+                        ? 'text-red-600'
+                        : 'text-[#0B1F3A]'
+                    }`}
+                  >
+                    {tx.direction === 'in' ? '+' : tx.direction === 'out' ? '-' : ''}
+                    {formatMoney(tx.amount, tx.currency, state.currencies, {
+                      hideDecimalsIfWhole: true,
+                    })}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1F3A]">Financial Goals</h2>
+              <p className="text-xs text-slate-500">Milestones &amp; savings progress</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('goals')}
+              className="text-xs font-bold text-emerald-700"
+            >
+              Manage
+            </button>
+          </div>
+          {state.financialGoals.length === 0 && snapshot.computedSavings.length === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-500">
+              No financial goals created yet.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {state.financialGoals.slice(0, 3).map((g) => {
+                const pct = Math.min(100, percentOf(g.currentAmount, g.targetAmount));
+                return (
+                  <div key={g.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#0B1F3A] truncate">{g.name}</span>
+                      <span className="font-num font-bold text-emerald-700">{pct.toFixed(0)}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 font-num">
+                      <span>
+                        {formatMoney(g.currentAmount, g.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                      </span>
+                      <span>
+                        Target:{' '}
+                        {formatMoney(g.targetAmount, g.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+              {snapshot.computedSavings.slice(0, 2).map((s) => (
+                <div key={s.id} className="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-100 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#0B1F3A] truncate">{s.name}</span>
+                    <span className="font-num font-bold text-emerald-700">{s.progressPercent.toFixed(0)}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-emerald-100 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 rounded-full"
+                      style={{ width: `${s.progressPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-num">
+                    <span>
+                      {formatMoney(s.currentSaved, s.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    </span>
+                    <span>
+                      Goal:{' '}
+                      {formatMoney(s.targetAmount, s.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* All Finance Modules Grid (Direct 1-Tap Access) */}
+      <section className="space-y-3">
+        <h2 className="text-base font-bold text-[#0B1F3A]">Finance Modules</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[
+            { id: 'accounts' as NavSection, label: 'Bank Accounts', sub: `${snapshot.computedAccounts.length} accounts`, icon: Building2 },
+            { id: 'cards' as NavSection, label: 'Credit Cards', sub: `${snapshot.computedCards.length} cards`, icon: CreditCardIcon },
+            { id: 'savings' as NavSection, label: 'Savings & Funds', sub: `${snapshot.computedSavings.length} funds`, icon: PiggyBank },
+            { id: 'investments' as NavSection, label: 'Investments', sub: `${state.investments.length} holdings`, icon: TrendingUp },
+            { id: 'transfers' as NavSection, label: 'Money Transfers', sub: `${state.transfers.length} transfers`, icon: ArrowLeftRight },
+            { id: 'goals' as NavSection, label: 'Financial Goals', sub: `${state.financialGoals.length} goals`, icon: Target },
+            { id: 'emi-payments' as NavSection, label: 'EMI Schedule', sub: `${state.emiPayments.length} recorded`, icon: CalendarCheck },
+            { id: 'currencies' as NavSection, label: 'Currencies', sub: `Base: ${dashCurr}`, icon: Banknote },
+          ].map((mod) => {
+            const Icon = mod.icon;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => onNavigate(mod.id)}
+                className="min-h-[76px] p-4 rounded-3xl bg-white border border-slate-200 hover:border-emerald-300 text-left flex items-center gap-3 transition-colors"
+              >
+                <div className="w-10 h-10 rounded-2xl bg-slate-100 text-[#0B1F3A] flex items-center justify-center shrink-0">
+                  <Icon className="w-5 h-5 text-emerald-700" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-[#0B1F3A] truncate">{mod.label}</p>
+                  <p className="text-[11px] text-slate-500 truncate">{mod.sub}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+};

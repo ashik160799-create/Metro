@@ -1,0 +1,549 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Banknote, Calendar, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { CurrencyCode, FinanceState, IncomeEntry, IncomeType } from '../types/finance';
+import { convertCurrency, formatMoney } from '../utils/currency';
+import { addMoney, roundMoney, sumMoney } from '../utils/decimal';
+import { getCurrentRateToAed } from '../utils/financeEngine';
+import { formatMonthLabel } from '../utils/loanMath';
+
+interface IncomeViewProps {
+  state: FinanceState;
+  openModalSignal?: number;
+  onSaveIncome: (entry: Omit<IncomeEntry, 'id' | 'createdAt'>, editingId?: string) => void;
+  onDeleteIncome: (entry: IncomeEntry) => void;
+  onSelectMonth: (monthKey: string) => void;
+}
+
+export const IncomeView: React.FC<IncomeViewProps> = ({
+  state,
+  openModalSignal,
+  onSaveIncome,
+  onDeleteIncome,
+  onSelectMonth,
+}) => {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<IncomeEntry | null>(null);
+  const [type, setType] = useState<IncomeType>('salary');
+  const [category, setCategory] = useState('Monthly Salary');
+  const [title, setTitle] = useState('Monthly Salary');
+  const [monthKey, setMonthKey] = useState(state.selectedMonth);
+  const [receivedDate, setReceivedDate] = useState(`${state.selectedMonth}-01`);
+  const [currency, setCurrency] = useState<CurrencyCode>(state.dashboardCurrency);
+  const [accountId, setAccountId] = useState('');
+  const [basicSalary, setBasicSalary] = useState('');
+  const [allowances, setAllowances] = useState('');
+  const [additionalAmount, setAdditionalAmount] = useState('');
+  const [isRecurring, setIsRecurring] = useState(true);
+  const [notes, setNotes] = useState('');
+
+  const dashCurr = state.dashboardCurrency;
+  const activeMonth = state.selectedMonth;
+  const monthLabel = formatMonthLabel(activeMonth);
+
+  useEffect(() => {
+    if (openModalSignal && openModalSignal > 0) {
+      openAddModal('salary');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openModalSignal]);
+
+  const openAddModal = (initialType: IncomeType) => {
+    setEditingEntry(null);
+    setType(initialType);
+    setCategory(initialType === 'salary' ? 'Monthly Salary' : 'Overtime');
+    setTitle(initialType === 'salary' ? 'Monthly Salary' : '');
+    setMonthKey(activeMonth);
+    const payDay = String(state.profile.salaryPayDay || 1).padStart(2, '0');
+    setReceivedDate(`${activeMonth}-${payDay}`);
+    setCurrency(state.dashboardCurrency);
+    setAccountId(
+      state.accounts.find((a) => a.currency === state.dashboardCurrency)?.id ||
+        state.accounts[0]?.id ||
+        ''
+    );
+    setBasicSalary('');
+    setAllowances('');
+    setAdditionalAmount('');
+    setIsRecurring(initialType === 'salary');
+    setNotes('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (entry: IncomeEntry) => {
+    setEditingEntry(entry);
+    setType(entry.type);
+    setCategory(entry.category || (entry.type === 'salary' ? 'Monthly Salary' : 'Other Income'));
+    setTitle(entry.title);
+    setMonthKey(entry.monthKey);
+    setReceivedDate(entry.receivedDate);
+    setCurrency(entry.currency);
+    setAccountId(entry.accountId || '');
+    setBasicSalary(String(entry.basicSalary || ''));
+    setAllowances(String(entry.allowances || ''));
+    setAdditionalAmount(String(entry.totalAmount || ''));
+    setIsRecurring(Boolean(entry.isRecurring));
+    setNotes(entry.notes || '');
+    setModalOpen(true);
+  };
+
+  const monthEntries = useMemo(
+    () =>
+      state.incomes
+        .filter((i) => i.monthKey === activeMonth)
+        .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate)),
+    [state.incomes, activeMonth]
+  );
+
+  const monthTotals = useMemo(() => {
+    const basic = sumMoney(
+      monthEntries
+        .filter((i) => i.type === 'salary')
+        .map((i) => roundMoney(convertCurrency(i.basicSalary, i.currency, dashCurr, state.currencies)))
+    );
+    const allow = sumMoney(
+      monthEntries
+        .filter((i) => i.type === 'salary')
+        .map((i) => roundMoney(convertCurrency(i.allowances, i.currency, dashCurr, state.currencies)))
+    );
+    const extra = sumMoney(
+      monthEntries
+        .filter((i) => i.type === 'additional')
+        .map((i) => roundMoney(convertCurrency(i.totalAmount, i.currency, dashCurr, state.currencies)))
+    );
+    return { basic, allow, extra, total: addMoney(addMoney(basic, allow), extra) };
+  }, [monthEntries, dashCurr, state.currencies]);
+
+  const yearTotal = useMemo(() => {
+    const yr = activeMonth.slice(0, 4);
+    return sumMoney(
+      state.incomes
+        .filter((i) => i.monthKey.startsWith(yr))
+        .map((i) => roundMoney(convertCurrency(i.totalAmount, i.currency, dashCurr, state.currencies)))
+    );
+  }, [state.incomes, activeMonth, dashCurr, state.currencies]);
+
+  const monthlyHistory = useMemo(() => {
+    const map = new Map<string, number>();
+    state.incomes.forEach((i) => {
+      const val = roundMoney(convertCurrency(i.totalAmount, i.currency, dashCurr, state.currencies));
+      map.set(i.monthKey, addMoney(map.get(i.monthKey) || 0, val));
+    });
+    return Array.from(map.entries())
+      .map(([mk, total]) => ({ monthKey: mk, total }))
+      .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  }, [state.incomes, dashCurr, state.currencies]);
+
+  const accountMap = useMemo(
+    () => new Map(state.accounts.map((a) => [a.id, `${a.bankName} · ${a.nickname}`])),
+    [state.accounts]
+  );
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const basic = type === 'salary' ? Math.max(0, roundMoney(parseFloat(basicSalary) || 0)) : 0;
+    const allow = type === 'salary' ? Math.max(0, roundMoney(parseFloat(allowances) || 0)) : 0;
+    const total =
+      type === 'salary'
+        ? addMoney(basic, allow)
+        : Math.max(0, roundMoney(parseFloat(additionalAmount) || 0));
+
+    if (total <= 0) return;
+
+    onSaveIncome(
+      {
+        type,
+        category,
+        monthKey,
+        receivedDate,
+        title: title.trim() || category,
+        currency,
+        exchangeRateToBase: getCurrentRateToAed(currency, state.currencies),
+        basicSalary: basic,
+        allowances: allow,
+        totalAmount: total,
+        accountId: accountId || undefined,
+        isRecurring,
+        notes: notes.trim() || undefined,
+      },
+      editingEntry?.id
+    );
+    setModalOpen(false);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-[#0B1F3A]">Salary &amp; Income</h1>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+            Track monthly salary, overtime, business income, and commissions for {monthLabel}.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 sm:flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openAddModal('salary')}
+            className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Salary</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openAddModal('additional')}
+            className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Extra Income</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Summary Cards */}
+      <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="bg-white border border-slate-200 rounded-3xl p-4">
+          <p className="text-xs text-slate-600">Basic Pay</p>
+          <p className="font-num text-lg font-bold text-[#0B1F3A] mt-0.5">
+            {formatMoney(monthTotals.basic, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+          </p>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-3xl p-4">
+          <p className="text-xs text-slate-600">Allowances</p>
+          <p className="font-num text-lg font-bold text-[#0B1F3A] mt-0.5">
+            {formatMoney(monthTotals.allow, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+          </p>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-3xl p-4">
+          <p className="text-xs text-slate-600">Extra Income</p>
+          <p className="font-num text-lg font-bold text-emerald-700 mt-0.5">
+            {formatMoney(monthTotals.extra, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+          </p>
+        </div>
+        <div className="bg-emerald-50/70 border border-emerald-200 rounded-3xl p-4">
+          <p className="text-xs font-medium text-emerald-900">Month Total</p>
+          <p className="font-num text-lg font-bold text-emerald-700 mt-0.5">
+            {formatMoney(monthTotals.total, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+          </p>
+        </div>
+        <div className="col-span-2 lg:col-span-1 bg-white border border-slate-200 rounded-3xl p-4">
+          <p className="text-xs text-slate-600">{activeMonth.slice(0, 4)} Year Total</p>
+          <p className="font-num text-lg font-bold text-[#0B1F3A] mt-0.5">
+            {formatMoney(yearTotal, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+          </p>
+        </div>
+      </section>
+
+      {/* Current Month Income Entries */}
+      <section className="bg-white border border-slate-200 rounded-3xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <h2 className="text-base font-bold text-[#0B1F3A]">Income in {monthLabel}</h2>
+          <span className="text-xs text-slate-500">{monthEntries.length} entries</span>
+        </div>
+
+        {monthEntries.length === 0 ? (
+          <div className="py-10 text-center px-4">
+            <Banknote className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <p className="text-sm text-slate-600">No income added for {monthLabel} yet.</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {monthEntries.map((entry) => (
+              <div key={entry.id} className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-bold text-[#0B1F3A] truncate">{entry.title}</p>
+                    {entry.isRecurring && (
+                      <Repeat className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-label="Recurring" />
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {entry.receivedDate} · {entry.category || (entry.type === 'salary' ? 'Monthly Salary' : 'Other Income')}
+                    {entry.accountId && accountMap.get(entry.accountId)
+                      ? ` · ${accountMap.get(entry.accountId)}`
+                      : ''}
+                  </p>
+                  {entry.type === 'salary' && (
+                    <p className="text-[11px] text-slate-500 font-num mt-0.5">
+                      Basic {formatMoney(entry.basicSalary, entry.currency, state.currencies, { hideDecimalsIfWhole: true })} + Allowances{' '}
+                      {formatMoney(entry.allowances, entry.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <p className="font-num text-sm sm:text-base font-bold text-emerald-700">
+                    +{formatMoney(entry.totalAmount, entry.currency, state.currencies)}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(entry)}
+                    aria-label={`Edit ${entry.title}`}
+                    className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteIncome(entry)}
+                    aria-label={`Delete ${entry.title}`}
+                    className="w-9 h-9 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Past Months History */}
+      {monthlyHistory.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-3xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100">
+            <h2 className="text-base font-bold text-[#0B1F3A]">Monthly Income History</h2>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {monthlyHistory.map((item) => (
+              <button
+                key={item.monthKey}
+                type="button"
+                onClick={() => onSelectMonth(item.monthKey)}
+                className={`w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-slate-50 transition-colors ${
+                  item.monthKey === activeMonth ? 'bg-emerald-50/40' : ''
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold text-[#0B1F3A]">
+                  <Calendar className="w-4 h-4 text-slate-400" />
+                  {formatMonthLabel(item.monthKey)}
+                </span>
+                <span className="font-num text-sm font-bold text-emerald-700">
+                  {formatMoney(item.total, dashCurr, state.currencies)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Add / Edit Income Modal */}
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0B1F3A]/45 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
+          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white">
+              <h2 className="text-lg font-bold text-[#0B1F3A]">
+                {editingEntry ? 'Edit Income' : 'Add Income'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setType('salary');
+                    setCategory('Monthly Salary');
+                    if (!title) setTitle('Monthly Salary');
+                  }}
+                  className={`min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                    type === 'salary' ? 'bg-white text-[#0B1F3A] shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Monthly Salary
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setType('additional');
+                    if (category === 'Monthly Salary') setCategory('Overtime');
+                  }}
+                  className={`min-h-[40px] rounded-xl text-xs font-bold transition-colors ${
+                    type === 'additional' ? 'bg-white text-[#0B1F3A] shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Additional Income
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Title</label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. Monthly Salary, Bonus"
+                    required
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Category</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-[#0B1F3A]"
+                  >
+                    {state.incomeCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Received Date</label>
+                  <input
+                    type="date"
+                    value={receivedDate}
+                    onChange={(e) => {
+                      setReceivedDate(e.target.value);
+                      if (e.target.value.length >= 7) setMonthKey(e.target.value.slice(0, 7));
+                    }}
+                    required
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Currency</label>
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-[#0B1F3A]"
+                  >
+                    {state.currencies.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                  Deposit to Bank Account
+                </label>
+                <select
+                  value={accountId}
+                  onChange={(e) => setAccountId(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-[#0B1F3A]"
+                >
+                  <option value="">No linked account</option>
+                  {state.accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.bankName} · {acc.nickname} ({acc.currency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {type === 'salary' ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                      Basic Pay ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={basicSalary}
+                      onChange={(e) => setBasicSalary(e.target.value)}
+                      required
+                      className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 font-num text-sm font-bold text-[#0B1F3A]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                      Allowances ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={allowances}
+                      onChange={(e) => setAllowances(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 font-num text-sm font-bold text-[#0B1F3A]"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                    Amount ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={additionalAmount}
+                    onChange={(e) => setAdditionalAmount(e.target.value)}
+                    required
+                    className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-base font-bold text-emerald-700"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-center gap-2.5 text-sm font-medium text-[#0B1F3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isRecurring}
+                  onChange={(e) => setIsRecurring(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span>Recurring monthly income</span>
+              </label>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Notes (optional)</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Optional details"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
+                />
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 text-sm font-bold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
+                >
+                  {editingEntry ? 'Save Changes' : 'Save Income'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

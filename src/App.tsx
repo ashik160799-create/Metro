@@ -1,0 +1,1565 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Banknote,
+  BarChart3,
+  Bell,
+  Building2,
+  CalendarCheck,
+  CheckCircle2,
+  CreditCard as CreditCardIcon,
+  Landmark,
+  LayoutDashboard,
+  ListOrdered,
+  PiggyBank,
+  Receipt,
+  Settings,
+  Target,
+  TrendingUp,
+  User as UserIcon,
+  Wallet,
+} from 'lucide-react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { AccountsView } from './components/AccountsView';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { CreditCardsView } from './components/CreditCardsView';
+import { CurrenciesView } from './components/CurrenciesView';
+import { DashboardView } from './components/DashboardView';
+import { EmiPaymentsView } from './components/EmiPaymentsView';
+import { ExpensesView } from './components/ExpensesView';
+import { IncomeView } from './components/IncomeView';
+import { IntroScreen } from './components/IntroScreen';
+import { InvestmentsView } from './components/InvestmentsView';
+import { LoanFormModal } from './components/LoanFormModal';
+import { LoansView } from './components/LoansView';
+import { MonthSelector } from './components/MonthSelector';
+import { PayEmiModal } from './components/PayEmiModal';
+import { getAvatarBgClass, getInitials, ProfileView } from './components/ProfileView';
+import { ReportsView } from './components/ReportsView';
+import { SavingsView } from './components/SavingsView';
+import {
+  hashPinLocally,
+  LOCAL_PIN_HASH_KEY,
+  NotificationsModal,
+  OfflineBanner,
+  PinLockOverlay,
+  PWAInstallButton,
+} from './components/SecurityAndPwa';
+import { TransactionsView } from './components/TransactionsView';
+import { GoalsView, TransfersView } from './components/TransfersAndGoalsView';
+import {
+  createEmptyState,
+  createInitialSeedState,
+  DEFAULT_EXPENSE_CATEGORIES,
+  loadFinanceState,
+  normalizeFinanceState,
+  saveFinanceState,
+} from './data/seedData';
+import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase';
+import {
+  BankAccount,
+  BankAccountComputed,
+  BudgetLimit,
+  CreditCard,
+  CreditCardComputed,
+  CreditCardTransaction,
+  CurrencyCode,
+  CurrencyInfo,
+  EmiPayment,
+  ExpenseEntry,
+  FinanceState,
+  FinancialGoal,
+  IncomeEntry,
+  InvestmentItem,
+  Loan,
+  LoanComputed,
+  MoneyTransfer,
+  NavSection,
+  SavingsContribution,
+  SavingsGoal,
+  SavingsGoalComputed,
+  UnifiedTransaction,
+  UserProfile,
+} from './types/finance';
+import { computeFinancialSnapshot, getCurrentRateToAed } from './utils/financeEngine';
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+interface PendingConfirm {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  variant: 'danger' | 'primary';
+  action: () => void;
+}
+
+export default function App() {
+  const [state, setState] = useState<FinanceState>(() => loadFinanceState());
+  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    const initial = loadFinanceState();
+    return initial.profile.showIntroOnStartup;
+  });
+  const [introIsPreview, setIntroIsPreview] = useState(false);
+
+  // Cloud Auth & Sync state
+  const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const hydratedFromCloudRef = useRef(false);
+  const skipNextSyncRef = useRef(false);
+
+  // Security PIN Lock & Notifications
+  const [hasPin, setHasPin] = useState<boolean>(() => Boolean(localStorage.getItem(LOCAL_PIN_HASH_KEY)));
+  const [isLocked, setIsLocked] = useState<boolean>(() =>
+    Boolean(localStorage.getItem(LOCAL_PIN_HASH_KEY))
+  );
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  // Modals & signals
+  const [loanFormOpen, setLoanFormOpen] = useState(false);
+  const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
+  const [payEmiLoan, setPayEmiLoan] = useState<LoanComputed | null>(null);
+  const [editingEmiPayment, setEditingEmiPayment] = useState<EmiPayment | null>(null);
+  const [openIncomeModalSignal, setOpenIncomeModalSignal] = useState(0);
+  const [openExpenseModalSignal, setOpenExpenseModalSignal] = useState(0);
+  const [openTransferModalSignal, setOpenTransferModalSignal] = useState(0);
+  const [openSavingsModalSignal, setOpenSavingsModalSignal] = useState(0);
+
+  // Confirm dialog & toast
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => setToast(msg), []);
+
+  // Append audit trail entry
+  const withAudit = (
+    prev: FinanceState,
+    action: string,
+    entityType: string,
+    entityId: string,
+    summary: string
+  ) => [
+    {
+      id: makeId('aud'),
+      action,
+      entityType,
+      entityId,
+      summary,
+      createdAt: new Date().toISOString(),
+    },
+    ...(prev.auditLogs || []).slice(0, 99),
+  ];
+
+  // Persist locally immediately (offline-first)
+  useEffect(() => {
+    saveFinanceState(state);
+  }, [state]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Cloud sync helper
+  const syncToCloud = useCallback(
+    async (payload: FinanceState, silent = true) => {
+      if (!auth.currentUser || !navigator.onLine) return;
+      setIsSyncing(true);
+      try {
+        const res = await authFetch('/api/finance/state', {
+          method: 'PUT',
+          body: JSON.stringify({ state: payload }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { syncedAt?: string };
+          setLastSyncedAt(data.syncedAt || new Date().toISOString());
+          if (!silent) showToast('Synced to cloud account.');
+        }
+      } catch {
+        if (!silent) showToast('Saved locally; will sync when connection returns.');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [showToast]
+  );
+
+  // Firebase Auth listener & initial cloud hydration
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      if (!user) {
+        hydratedFromCloudRef.current = false;
+        return;
+      }
+      if (hydratedFromCloudRef.current) return;
+      hydratedFromCloudRef.current = true;
+
+      try {
+        const res = await authFetch('/api/finance/state');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          hasCloudData: boolean;
+          hasPin: boolean;
+          state: Partial<FinanceState> | null;
+        };
+        if (data.hasPin) {
+          setHasPin(true);
+        }
+        if (data.hasCloudData && data.state) {
+          skipNextSyncRef.current = true;
+          setState((prev) =>
+            normalizeFinanceState({
+              ...prev,
+              ...data.state,
+              selectedMonth: prev.selectedMonth,
+            })
+          );
+          setLastSyncedAt(new Date().toISOString());
+        } else {
+          // Push current local records to initialize cloud storage for this user
+          await syncToCloud(loadFinanceState(), true);
+        }
+      } catch {
+        // Offline or transient error — local state stays active
+      }
+    });
+    return () => unsub();
+  }, [syncToCloud]);
+
+  // Debounced auto-sync to PostgreSQL when signed in & online
+  useEffect(() => {
+    if (!authUser) return;
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      void syncToCloud(state, true);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [state, authUser, syncToCloud]);
+
+  // Auto-sync when connectivity returns
+  useEffect(() => {
+    const onOnline = () => {
+      if (auth.currentUser) {
+        void syncToCloud(loadFinanceState(), true);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [syncToCloud]);
+
+  // Deterministic live financial snapshot across all modules
+  const snapshot = useMemo(() => computeFinancialSnapshot(state), [state]);
+
+  // Auth & PIN Handlers
+  const handleSignIn = async () => {
+    try {
+      await signInWithGoogle();
+      showToast('Signed in with Google.');
+    } catch {
+      showToast('Sign-in popup was closed.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await logOut();
+    setLastSyncedAt(null);
+    showToast('Signed out.');
+  };
+
+  const handleSetPin = async (pin: string | null) => {
+    if (pin) {
+      const localHash = await hashPinLocally(pin);
+      localStorage.setItem(LOCAL_PIN_HASH_KEY, localHash);
+      setHasPin(true);
+    } else {
+      localStorage.removeItem(LOCAL_PIN_HASH_KEY);
+      setHasPin(false);
+    }
+    if (auth.currentUser && navigator.onLine) {
+      try {
+        await authFetch('/api/security/pin', {
+          method: 'POST',
+          body: JSON.stringify({ pin }),
+        });
+      } catch {
+        // Local hash still applies offline
+      }
+    }
+    showToast(pin ? 'App PIN lock updated.' : 'PIN lock removed.');
+  };
+
+  const handleVerifyPin = async (pin: string): Promise<boolean> => {
+    if (auth.currentUser && navigator.onLine) {
+      try {
+        const res = await authFetch('/api/security/pin/verify', {
+          method: 'POST',
+          body: JSON.stringify({ pin }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { valid: boolean };
+          return data.valid;
+        }
+      } catch {
+        // Fallback to local SHA-256 verification when offline
+      }
+    }
+    const stored = localStorage.getItem(LOCAL_PIN_HASH_KEY);
+    if (!stored) return true;
+    const candidate = await hashPinLocally(pin);
+    return candidate === stored;
+  };
+
+  const handleDeleteCloudAccount = () => {
+    setPendingConfirm({
+      title: 'Delete All Cloud Account Data?',
+      message:
+        'This permanently deletes your profile and all synced financial records from the cloud database and clears this device. Download a backup first if needed.',
+      confirmLabel: 'Delete Account Data',
+      variant: 'danger',
+      action: async () => {
+        try {
+          if (auth.currentUser) {
+            await authFetch('/api/account', { method: 'DELETE' });
+            await logOut();
+          }
+          localStorage.removeItem(LOCAL_PIN_HASH_KEY);
+          setHasPin(false);
+          setState(createEmptyState());
+          setPendingConfirm(null);
+          showToast('Account data deleted.');
+        } catch {
+          setPendingConfirm(null);
+          showToast('Unable to delete cloud data right now.');
+        }
+      },
+    });
+  };
+
+  // Intro screen handlers
+  const handleIntroComplete = ({
+    fullName,
+    dashboardCurrency,
+    mode,
+  }: {
+    fullName: string;
+    dashboardCurrency: CurrencyCode;
+    mode: 'keep' | 'sample' | 'fresh';
+  }) => {
+    if (mode === 'fresh') {
+      setState((prev) =>
+        createEmptyState(
+          prev.selectedMonth,
+          dashboardCurrency,
+          { ...prev.profile, fullName, defaultExpenseCurrency: dashboardCurrency },
+          true
+        )
+      );
+    } else if (mode === 'sample') {
+      setState((prev) =>
+        createInitialSeedState({
+          hasSeenIntro: true,
+          dashboardCurrency,
+          profile: { ...prev.profile, fullName, defaultExpenseCurrency: dashboardCurrency },
+        })
+      );
+    } else {
+      setState((prev) => ({
+        ...prev,
+        hasSeenIntro: true,
+        dashboardCurrency,
+        profile: { ...prev.profile, fullName, defaultExpenseCurrency: dashboardCurrency },
+      }));
+    }
+    setShowIntro(false);
+    setIntroIsPreview(false);
+    showToast(`Welcome to MY FINANCE, ${fullName}!`);
+  };
+
+  // CRUD Handlers
+  const handleSaveProfile = (profile: UserProfile, dashboardCurrency: CurrencyCode) => {
+    setState((prev) => ({
+      ...prev,
+      profile,
+      dashboardCurrency,
+      auditLogs: withAudit(prev, 'update', 'profile', 'profile', 'Updated profile & preferences'),
+    }));
+    showToast('Profile settings saved.');
+  };
+
+  const handleSaveAccount = (accData: Omit<BankAccount, 'id' | 'createdAt'>, editingId?: string) => {
+    const id = editingId || makeId('acc');
+    setState((prev) => ({
+      ...prev,
+      accounts: editingId
+        ? prev.accounts.map((a) => (a.id === editingId ? { ...a, ...accData } : a))
+        : [{ ...accData, id, createdAt: new Date().toISOString() }, ...prev.accounts],
+      auditLogs: withAudit(
+        prev,
+        editingId ? 'update' : 'create',
+        'account',
+        id,
+        `${editingId ? 'Updated' : 'Added'} account ${accData.bankName} · ${accData.nickname}`
+      ),
+    }));
+    showToast(editingId ? 'Account updated.' : 'Bank account added.');
+  };
+
+  const handleDeleteAccount = (acc: BankAccountComputed) => {
+    setPendingConfirm({
+      title: `Delete "${acc.bankName} · ${acc.nickname}"?`,
+      message: 'This removes the account from your list. Existing transactions remain in history.',
+      confirmLabel: 'Delete Account',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          accounts: prev.accounts.filter((a) => a.id !== acc.id),
+          auditLogs: withAudit(prev, 'delete', 'account', acc.id, `Deleted account ${acc.nickname}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Bank account removed.');
+      },
+    });
+  };
+
+  const handleSaveCard = (cardData: Omit<CreditCard, 'id' | 'createdAt'>, editingId?: string) => {
+    const id = editingId || makeId('cc');
+    setState((prev) => ({
+      ...prev,
+      creditCards: editingId
+        ? prev.creditCards.map((c) => (c.id === editingId ? { ...c, ...cardData } : c))
+        : [{ ...cardData, id, createdAt: new Date().toISOString() }, ...prev.creditCards],
+      auditLogs: withAudit(
+        prev,
+        editingId ? 'update' : 'create',
+        'credit_card',
+        id,
+        `${editingId ? 'Updated' : 'Added'} card ${cardData.bankName} ${cardData.cardName}`
+      ),
+    }));
+    showToast(editingId ? 'Credit card updated.' : 'Credit card added.');
+  };
+
+  const handleDeleteCard = (card: CreditCardComputed) => {
+    setPendingConfirm({
+      title: `Delete "${card.bankName} ${card.cardName}"?`,
+      message: 'This removes the card and all its recorded card purchases and bill payments.',
+      confirmLabel: 'Delete Card',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          creditCards: prev.creditCards.filter((c) => c.id !== card.id),
+          creditCardTransactions: prev.creditCardTransactions.filter((t) => t.cardId !== card.id),
+          auditLogs: withAudit(prev, 'delete', 'credit_card', card.id, `Deleted card ${card.cardName}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Credit card deleted.');
+      },
+    });
+  };
+
+  const handleSaveCardTx = (txData: Omit<CreditCardTransaction, 'id' | 'createdAt'>) => {
+    const id = makeId('cctx');
+    setState((prev) => ({
+      ...prev,
+      creditCardTransactions: [
+        { ...txData, id, createdAt: new Date().toISOString() },
+        ...prev.creditCardTransactions,
+      ],
+      auditLogs: withAudit(
+        prev,
+        'create',
+        txData.txType === 'bill_payment' ? 'credit_card_payment' : 'credit_card_purchase',
+        id,
+        `${txData.txType === 'bill_payment' ? 'Paid card bill' : 'Card purchase'}: ${txData.title} (${txData.currency} ${txData.amount})`
+      ),
+    }));
+    showToast(
+      txData.txType === 'bill_payment'
+        ? 'Card bill payment recorded (not double-counted as expense).'
+        : 'Card purchase recorded.'
+    );
+  };
+
+  const handleDeleteCardTx = (tx: CreditCardTransaction) => {
+    setPendingConfirm({
+      title: `Delete "${tx.title}"?`,
+      message: 'Your credit card balance and bank balance will recalculate immediately.',
+      confirmLabel: 'Delete',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          creditCardTransactions: prev.creditCardTransactions.filter((t) => t.id !== tx.id),
+          auditLogs: withAudit(prev, 'delete', 'credit_card_tx', tx.id, `Deleted ${tx.title}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Card transaction deleted.');
+      },
+    });
+  };
+
+  const handleSaveLoan = (loanData: Omit<Loan, 'id' | 'createdAt'>, editingId?: string) => {
+    const id = editingId || makeId('loan');
+    setState((prev) => ({
+      ...prev,
+      loans: editingId
+        ? prev.loans.map((l) => (l.id === editingId ? { ...l, ...loanData } : l))
+        : [{ ...loanData, id, createdAt: new Date().toISOString() }, ...prev.loans],
+      auditLogs: withAudit(
+        prev,
+        editingId ? 'update' : 'create',
+        'loan',
+        id,
+        `${editingId ? 'Updated' : 'Added'} loan ${loanData.name}`
+      ),
+    }));
+    setLoanFormOpen(false);
+    setEditingLoan(null);
+    showToast(editingId ? 'Loan updated.' : 'Loan added.');
+  };
+
+  const handleRequestDeleteLoan = (loan: LoanComputed) => {
+    setPendingConfirm({
+      title: `Delete "${loan.name}"?`,
+      message: 'This permanently deletes the loan and all its recorded EMI payments.',
+      confirmLabel: 'Delete Loan',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          loans: prev.loans.filter((l) => l.id !== loan.id),
+          emiPayments: prev.emiPayments.filter((p) => p.loanId !== loan.id),
+          auditLogs: withAudit(prev, 'delete', 'loan', loan.id, `Deleted loan ${loan.name}`),
+        }));
+        setPendingConfirm(null);
+        showToast(`Deleted loan "${loan.name}".`);
+      },
+    });
+  };
+
+  const handleSaveEmiPayment = (
+    paymentData: Omit<EmiPayment, 'id' | 'createdAt'>,
+    editingId?: string
+  ) => {
+    const id = editingId || makeId('emi');
+    setState((prev) => ({
+      ...prev,
+      emiPayments: editingId
+        ? prev.emiPayments.map((p) => (p.id === editingId ? { ...p, ...paymentData } : p))
+        : [{ ...paymentData, id, createdAt: new Date().toISOString() }, ...prev.emiPayments],
+      auditLogs: withAudit(
+        prev,
+        editingId ? 'update' : 'create',
+        'loan_payment',
+        id,
+        `Recorded EMI #${paymentData.installmentNumber} (${paymentData.currency} ${paymentData.totalAmount})`
+      ),
+    }));
+    setPayEmiLoan(null);
+    setEditingEmiPayment(null);
+    showToast(
+      editingId
+        ? `Updated EMI #${paymentData.installmentNumber}.`
+        : `Recorded EMI #${paymentData.installmentNumber} and updated balances.`
+    );
+  };
+
+  const handleRequestDeleteEmiPayment = (payment: EmiPayment) => {
+    setPendingConfirm({
+      title: `Delete EMI #${payment.installmentNumber}?`,
+      message: 'Principal will be restored to the loan balance and account balance will recalculate.',
+      confirmLabel: 'Delete Payment',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          emiPayments: prev.emiPayments.filter((p) => p.id !== payment.id),
+          auditLogs: withAudit(
+            prev,
+            'delete',
+            'loan_payment',
+            payment.id,
+            `Deleted EMI #${payment.installmentNumber}`
+          ),
+        }));
+        setPendingConfirm(null);
+        showToast('EMI payment deleted.');
+      },
+    });
+  };
+
+  const handleSaveIncome = (entryData: Omit<IncomeEntry, 'id' | 'createdAt'>, editingId?: string) => {
+    const id = editingId || makeId('inc');
+    setState((prev) => ({
+      ...prev,
+      incomes: editingId
+        ? prev.incomes.map((i) => (i.id === editingId ? { ...i, ...entryData } : i))
+        : [{ ...entryData, id, createdAt: new Date().toISOString() }, ...prev.incomes],
+      auditLogs: withAudit(
+        prev,
+        editingId ? 'update' : 'create',
+        'income',
+        id,
+        `${editingId ? 'Updated' : 'Recorded'} income ${entryData.title} (${entryData.currency} ${entryData.totalAmount})`
+      ),
+    }));
+    showToast(editingId ? 'Income updated.' : 'Income recorded.');
+  };
+
+  const handleRequestDeleteIncome = (entry: IncomeEntry) => {
+    setPendingConfirm({
+      title: `Delete "${entry.title}"?`,
+      message: 'This income entry will be removed and all balances will recalculate.',
+      confirmLabel: 'Delete Income',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          incomes: prev.incomes.filter((i) => i.id !== entry.id),
+          auditLogs: withAudit(prev, 'delete', 'income', entry.id, `Deleted income ${entry.title}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Income deleted.');
+      },
+    });
+  };
+
+  const handleSaveExpense = (entryData: Omit<ExpenseEntry, 'id' | 'createdAt'>, editingId?: string) => {
+    const id = editingId || makeId('exp');
+    setState((prev) => ({
+      ...prev,
+      expenses: editingId
+        ? prev.expenses.map((e) => (e.id === editingId ? { ...e, ...entryData } : e))
+        : [{ ...entryData, id, createdAt: new Date().toISOString() }, ...prev.expenses],
+      auditLogs: withAudit(
+        prev,
+        editingId ? 'update' : 'create',
+        'expense',
+        id,
+        `${editingId ? 'Updated' : 'Added'} expense ${entryData.description} (${entryData.currency} ${entryData.amount})`
+      ),
+    }));
+    showToast(editingId ? 'Expense updated.' : 'Expense added.');
+  };
+
+  const handleRequestDeleteExpense = (entry: ExpenseEntry) => {
+    setPendingConfirm({
+      title: `Delete "${entry.description}"?`,
+      message: 'This expense will be removed and your balances will recalculate.',
+      confirmLabel: 'Delete Expense',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          expenses: prev.expenses.filter((e) => e.id !== entry.id),
+          auditLogs: withAudit(prev, 'delete', 'expense', entry.id, `Deleted expense ${entry.description}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Expense deleted.');
+      },
+    });
+  };
+
+  const handleSaveBudget = (b: Omit<BudgetLimit, 'id'>) => {
+    setState((prev) => {
+      const existing = prev.budgets.find(
+        (x) => x.category === b.category && x.monthKey === b.monthKey
+      );
+      if (existing) {
+        return {
+          ...prev,
+          budgets: prev.budgets.map((x) => (x.id === existing.id ? { ...x, ...b } : x)),
+        };
+      }
+      return { ...prev, budgets: [{ ...b, id: makeId('bud') }, ...prev.budgets] };
+    });
+    showToast(`Budget saved for ${b.category}.`);
+  };
+
+  const handleSaveSavingsGoal = (g: Omit<SavingsGoal, 'id' | 'createdAt'>, editingId?: string) => {
+    const id = editingId || makeId('sav');
+    setState((prev) => ({
+      ...prev,
+      savingsGoals: editingId
+        ? prev.savingsGoals.map((x) => (x.id === editingId ? { ...x, ...g } : x))
+        : [{ ...g, id, createdAt: new Date().toISOString() }, ...prev.savingsGoals],
+      auditLogs: withAudit(prev, editingId ? 'update' : 'create', 'savings_goal', id, `Saved fund ${g.name}`),
+    }));
+    showToast(editingId ? 'Savings fund updated.' : 'Savings fund created.');
+  };
+
+  const handleDeleteSavingsGoal = (g: SavingsGoalComputed) => {
+    setPendingConfirm({
+      title: `Delete "${g.name}"?`,
+      message: 'This removes the savings fund and its recorded deposits/withdrawals.',
+      confirmLabel: 'Delete Fund',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          savingsGoals: prev.savingsGoals.filter((x) => x.id !== g.id),
+          savingsContributions: prev.savingsContributions.filter((c) => c.goalId !== g.id),
+          auditLogs: withAudit(prev, 'delete', 'savings_goal', g.id, `Deleted savings fund ${g.name}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Savings fund deleted.');
+      },
+    });
+  };
+
+  const handleSaveSavingsContribution = (c: Omit<SavingsContribution, 'id' | 'createdAt'>) => {
+    const id = makeId('sc');
+    setState((prev) => ({
+      ...prev,
+      savingsContributions: [{ ...c, id, createdAt: new Date().toISOString() }, ...prev.savingsContributions],
+      auditLogs: withAudit(
+        prev,
+        'create',
+        c.txType === 'contribution' ? 'savings_contribution' : 'savings_withdrawal',
+        id,
+        `${c.txType === 'contribution' ? 'Saved' : 'Withdrew'} ${c.currency} ${c.amount}`
+      ),
+    }));
+    showToast(c.txType === 'contribution' ? 'Added to savings.' : 'Withdrawal recorded.');
+  };
+
+  const handleSaveInvestment = (
+    inv: Omit<InvestmentItem, 'id' | 'createdAt' | 'updatedAt'>,
+    editingId?: string
+  ) => {
+    const id = editingId || makeId('inv');
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const nextInvs = editingId
+        ? prev.investments.map((i) => (i.id === editingId ? { ...i, ...inv, updatedAt: now } : i))
+        : [{ ...inv, id, createdAt: now, updatedAt: now }, ...prev.investments];
+      const nextItx = editingId
+        ? prev.investmentTransactions
+        : [
+            {
+              id: makeId('itx'),
+              investmentId: id,
+              txType: 'buy' as const,
+              amount: inv.purchaseAmount,
+              units: inv.units,
+              currency: inv.currency,
+              exchangeRateToBase: getCurrentRateToAed(inv.currency, prev.currencies),
+              date: inv.purchaseDate,
+              createdAt: now,
+            },
+            ...prev.investmentTransactions,
+          ];
+      return {
+        ...prev,
+        investments: nextInvs,
+        investmentTransactions: nextItx,
+        auditLogs: withAudit(
+          prev,
+          editingId ? 'update' : 'create',
+          'investment',
+          id,
+          `${editingId ? 'Updated' : 'Added'} investment ${inv.name}`
+        ),
+      };
+    });
+    showToast(editingId ? 'Investment updated.' : 'Investment added.');
+  };
+
+  const handleUpdateInvestmentValuation = (investmentId: string, newVal: number) => {
+    const now = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      investments: prev.investments.map((i) =>
+        i.id === investmentId ? { ...i, currentValuation: newVal, updatedAt: now } : i
+      ),
+      auditLogs: withAudit(prev, 'update', 'investment', investmentId, `Updated valuation to ${newVal}`),
+    }));
+    showToast('Investment valuation updated.');
+  };
+
+  const handleDeleteInvestment = (inv: InvestmentItem) => {
+    setPendingConfirm({
+      title: `Delete "${inv.name}"?`,
+      message: 'This removes the holding and recalculates your portfolio and net worth.',
+      confirmLabel: 'Delete Investment',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          investments: prev.investments.filter((i) => i.id !== inv.id),
+          investmentTransactions: prev.investmentTransactions.filter((t) => t.investmentId !== inv.id),
+          auditLogs: withAudit(prev, 'delete', 'investment', inv.id, `Deleted investment ${inv.name}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Investment removed.');
+      },
+    });
+  };
+
+  const handleSaveTransfer = (tr: Omit<MoneyTransfer, 'id' | 'createdAt'>) => {
+    const id = makeId('tr');
+    setState((prev) => ({
+      ...prev,
+      transfers: [{ ...tr, id, createdAt: new Date().toISOString() }, ...prev.transfers],
+      auditLogs: withAudit(
+        prev,
+        'create',
+        'transfer',
+        id,
+        `Transfer ${tr.transferLabel}: ${tr.fromCurrency} ${tr.fromAmount} → ${tr.toCurrency} ${tr.toAmount}`
+      ),
+    }));
+    showToast('Transfer recorded.');
+  };
+
+  const handleDeleteTransfer = (tr: MoneyTransfer) => {
+    setPendingConfirm({
+      title: 'Delete this transfer?',
+      message: 'Source and destination account balances will recalculate automatically.',
+      confirmLabel: 'Delete Transfer',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          transfers: prev.transfers.filter((t) => t.id !== tr.id),
+          auditLogs: withAudit(prev, 'delete', 'transfer', tr.id, `Deleted transfer ${tr.transferLabel}`),
+        }));
+        setPendingConfirm(null);
+        showToast('Transfer deleted.');
+      },
+    });
+  };
+
+  const handleSaveFinancialGoal = (g: Omit<FinancialGoal, 'id' | 'createdAt'>, editingId?: string) => {
+    const id = editingId || makeId('fg');
+    setState((prev) => ({
+      ...prev,
+      financialGoals: editingId
+        ? prev.financialGoals.map((x) => (x.id === editingId ? { ...x, ...g } : x))
+        : [{ ...g, id, createdAt: new Date().toISOString() }, ...prev.financialGoals],
+    }));
+    showToast(editingId ? 'Goal updated.' : 'Financial goal created.');
+  };
+
+  const handleDeleteFinancialGoal = (g: FinancialGoal) => {
+    setPendingConfirm({
+      title: `Delete "${g.name}"?`,
+      message: 'This removes the personal financial goal.',
+      confirmLabel: 'Delete Goal',
+      variant: 'danger',
+      action: () => {
+        setState((prev) => ({
+          ...prev,
+          financialGoals: prev.financialGoals.filter((x) => x.id !== g.id),
+        }));
+        setPendingConfirm(null);
+        showToast('Goal deleted.');
+      },
+    });
+  };
+
+  const handleDeleteUnified = (tx: UnifiedTransaction) => {
+    if (tx.txType === 'income') {
+      const found = state.incomes.find((i) => i.id === tx.sourceId);
+      if (found) handleRequestDeleteIncome(found);
+    } else if (tx.txType === 'expense') {
+      const found = state.expenses.find((e) => e.id === tx.sourceId);
+      if (found) handleRequestDeleteExpense(found);
+    } else if (tx.txType === 'loan_payment') {
+      const found = state.emiPayments.find((p) => p.id === tx.sourceId);
+      if (found) handleRequestDeleteEmiPayment(found);
+    } else if (tx.txType === 'credit_card_purchase' || tx.txType === 'credit_card_payment') {
+      const found = state.creditCardTransactions.find((c) => c.id === tx.sourceId);
+      if (found) handleDeleteCardTx(found);
+    } else if (tx.txType === 'savings_contribution' || tx.txType === 'savings_withdrawal') {
+      const found = state.savingsContributions.find((c) => c.id === tx.sourceId);
+      if (found) {
+        setPendingConfirm({
+          title: `Delete "${tx.title}"?`,
+          message: 'Your savings balance and account balance will recalculate.',
+          confirmLabel: 'Delete',
+          variant: 'danger',
+          action: () => {
+            setState((prev) => ({
+              ...prev,
+              savingsContributions: prev.savingsContributions.filter((c) => c.id !== found.id),
+            }));
+            setPendingConfirm(null);
+            showToast('Savings transaction deleted.');
+          },
+        });
+      }
+    } else if (tx.txType === 'transfer') {
+      const found = state.transfers.find((t) => t.id === tx.sourceId);
+      if (found) handleDeleteTransfer(found);
+    } else if (tx.txType === 'investment_purchase' || tx.txType === 'investment_sale') {
+      setPendingConfirm({
+        title: `Delete "${tx.title}"?`,
+        message: 'Removes this investment transaction record.',
+        confirmLabel: 'Delete',
+        variant: 'danger',
+        action: () => {
+          setState((prev) => ({
+            ...prev,
+            investmentTransactions: prev.investmentTransactions.filter((t) => t.id !== tx.sourceId),
+          }));
+          setPendingConfirm(null);
+          showToast('Investment transaction deleted.');
+        },
+      });
+    }
+  };
+
+  const handleRestoreBackup = (jsonText: string) => {
+    try {
+      const parsed = JSON.parse(jsonText) as Partial<FinanceState>;
+      if (!parsed || typeof parsed !== 'object') {
+        showToast('Invalid backup file format.');
+        return;
+      }
+      setPendingConfirm({
+        title: 'Restore Backup Data?',
+        message: 'This replaces your current records with the data in this backup file.',
+        confirmLabel: 'Restore Backup',
+        variant: 'primary',
+        action: () => {
+          setState(normalizeFinanceState({ ...parsed, hasSeenIntro: true }));
+          setPendingConfirm(null);
+          showToast('Backup restored successfully.');
+        },
+      });
+    } catch {
+      showToast('Unable to read backup file.');
+    }
+  };
+
+  const handleRequestClearData = () => {
+    setPendingConfirm({
+      title: 'Clear All Financial Data?',
+      message:
+        'This deletes all loans, accounts, cards, incomes, expenses, savings, and investments so you can start completely fresh.',
+      confirmLabel: 'Clear Everything',
+      variant: 'danger',
+      action: () => {
+        setState((prev) =>
+          createEmptyState(prev.selectedMonth, prev.dashboardCurrency, prev.profile, true)
+        );
+        setPendingConfirm(null);
+        showToast('All data cleared.');
+      },
+    });
+  };
+
+  const handleRequestResetSample = () => {
+    setPendingConfirm({
+      title: 'Load Sample Demo Data?',
+      message:
+        'Replaces current records with realistic sample UAE & India accounts, loans, cards, savings, and investments so you can test every feature.',
+      confirmLabel: 'Load Sample Data',
+      variant: 'primary',
+      action: () => {
+        setState((prev) =>
+          createInitialSeedState({
+            hasSeenIntro: true,
+            profile: prev.profile,
+            dashboardCurrency: prev.dashboardCurrency,
+          })
+        );
+        setPendingConfirm(null);
+        showToast('Sample data loaded.');
+      },
+    });
+  };
+
+  if (isLocked && hasPin) {
+    return (
+      <PinLockOverlay
+        onVerify={handleVerifyPin}
+        onUnlocked={() => setIsLocked(false)}
+      />
+    );
+  }
+
+  if (showIntro) {
+    return (
+      <IntroScreen
+        currencies={state.currencies}
+        initialProfile={state.profile}
+        initialCurrency={state.dashboardCurrency}
+        isPreview={introIsPreview}
+        onComplete={handleIntroComplete}
+        onSkip={() => {
+          setState((prev) => ({ ...prev, hasSeenIntro: true }));
+          setShowIntro(false);
+          setIntroIsPreview(false);
+        }}
+      />
+    );
+  }
+
+  const sidebarItems: {
+    id: NavSection;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'dashboard', label: 'Home Dashboard', icon: LayoutDashboard },
+    { id: 'transactions', label: 'Transactions', icon: ListOrdered },
+    { id: 'income', label: 'Salary & Income', icon: Banknote },
+    { id: 'expenses', label: 'Expenses & Budgets', icon: Receipt },
+    { id: 'loans', label: 'Loans & EMIs', icon: Landmark },
+    { id: 'emi-payments', label: 'EMI Schedule', icon: CalendarCheck },
+    { id: 'cards', label: 'Credit Cards', icon: CreditCardIcon },
+    { id: 'accounts', label: 'Bank Accounts', icon: Building2 },
+    { id: 'savings', label: 'Savings & Funds', icon: PiggyBank },
+    { id: 'investments', label: 'Investments', icon: TrendingUp },
+    { id: 'transfers', label: 'Money Transfers', icon: ArrowLeftRight },
+    { id: 'goals', label: 'Financial Goals', icon: Target },
+    { id: 'currencies', label: 'Currencies', icon: Wallet },
+    { id: 'reports', label: 'Reports & Export', icon: BarChart3 },
+    { id: 'profile', label: 'Profile & Settings', icon: Settings },
+  ];
+
+  // Exact 5 Bottom Navigation Items from Section 4
+  const mobileTabs: {
+    id: NavSection;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+    { id: 'transactions', label: 'Transactions', icon: ListOrdered },
+    { id: 'loans', label: 'Loans', icon: Landmark },
+    { id: 'reports', label: 'Reports', icon: BarChart3 },
+    { id: 'profile', label: 'Profile', icon: UserIcon },
+  ];
+
+  const unreadAlertsCount = snapshot.alerts.length;
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-[#0B1F3A] flex">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
+        <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100">
+          <button
+            type="button"
+            onClick={() => setActiveNav('dashboard')}
+            className="flex items-center gap-2.5 text-left"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] text-white flex items-center justify-center shrink-0">
+              <Wallet className="w-4 h-4 text-emerald-400" />
+            </div>
+            <span className="font-display text-base font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap">
+              MY FINANCE
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setNotifOpen(true)}
+            aria-label="Open notifications"
+            className="relative w-9 h-9 rounded-xl hover:bg-slate-100 flex items-center justify-center text-slate-600"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadAlertsCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
+                {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto" aria-label="Main navigation">
+          {sidebarItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeNav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveNav(item.id)}
+                className={`w-full min-h-[40px] px-3 py-2 rounded-2xl flex items-center gap-3 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-[#0B1F3A]'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-emerald-700' : 'text-slate-500'}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-100 space-y-2">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={() => setActiveNav('profile')}
+            className={`w-full p-2.5 rounded-2xl flex items-center gap-3 text-left transition-colors ${
+              activeNav === 'profile' ? 'bg-emerald-50' : 'hover:bg-slate-50'
+            }`}
+          >
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center font-display text-xs font-bold shrink-0 ${getAvatarBgClass(
+                state.profile.avatarColor
+              )}`}
+            >
+              {getInitials(state.profile.fullName)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-[#0B1F3A] truncate">{state.profile.fullName}</p>
+              <p className="text-[11px] text-slate-600 truncate">
+                {authUser ? authUser.email : state.dashboardCurrency}
+              </p>
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        {/* Compact Mobile Sticky Header (52px) */}
+        <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveNav('dashboard')}
+            className="flex items-center gap-2 min-w-0 min-h-[44px]"
+          >
+            <div className="w-7 h-7 rounded-lg bg-[#0B1F3A] text-white flex items-center justify-center shrink-0">
+              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+            </div>
+            <span className="font-display text-sm font-extrabold tracking-tight text-[#0B1F3A] truncate whitespace-nowrap">
+              MY FINANCE
+            </span>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={() => setNotifOpen(true)}
+              aria-label="Open notifications"
+              className="relative w-9 h-9 rounded-xl hover:bg-slate-100 flex items-center justify-center text-[#0B1F3A]"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadAlertsCount > 0 && (
+                <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] font-bold flex items-center justify-center">
+                  {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveNav('profile')}
+              aria-label="Profile"
+              className={`w-8 h-8 rounded-xl flex items-center justify-center font-display text-xs font-bold ${getAvatarBgClass(
+                state.profile.avatarColor
+              )}`}
+            >
+              {getInitials(state.profile.fullName)}
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Workspace */}
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-24 lg:pb-10 space-y-5">
+          {activeNav !== 'currencies' && activeNav !== 'profile' && (
+            <MonthSelector
+              selectedMonth={state.selectedMonth}
+              onChangeMonth={(m) => setState((prev) => ({ ...prev, selectedMonth: m }))}
+              dashboardCurrency={state.dashboardCurrency}
+              currencies={state.currencies}
+              onChangeCurrency={(c: CurrencyCode) =>
+                setState((prev) => ({ ...prev, dashboardCurrency: c }))
+              }
+            />
+          )}
+
+          {activeNav === 'dashboard' && (
+            <DashboardView
+              state={state}
+              snapshot={snapshot}
+              onNavigate={setActiveNav}
+              onPayEmi={(loan) => {
+                setEditingEmiPayment(null);
+                setPayEmiLoan(loan);
+              }}
+              onQuickAddIncome={() => {
+                setActiveNav('income');
+                setOpenIncomeModalSignal((s) => s + 1);
+              }}
+              onQuickAddExpense={() => {
+                setActiveNav('expenses');
+                setOpenExpenseModalSignal((s) => s + 1);
+              }}
+              onQuickAddLoan={() => {
+                setEditingLoan(null);
+                setLoanFormOpen(true);
+              }}
+              onQuickAddTransfer={() => {
+                setActiveNav('transfers');
+                setOpenTransferModalSignal((s) => s + 1);
+              }}
+              onQuickAddSavings={() => {
+                setActiveNav('savings');
+                setOpenSavingsModalSignal((s) => s + 1);
+              }}
+            />
+          )}
+
+          {activeNav === 'transactions' && (
+            <TransactionsView
+              state={state}
+              transactions={snapshot.unifiedTransactions}
+              onQuickAddIncome={() => {
+                setActiveNav('income');
+                setOpenIncomeModalSignal((s) => s + 1);
+              }}
+              onQuickAddExpense={() => {
+                setActiveNav('expenses');
+                setOpenExpenseModalSignal((s) => s + 1);
+              }}
+              onQuickAddTransfer={() => {
+                setActiveNav('transfers');
+                setOpenTransferModalSignal((s) => s + 1);
+              }}
+              onDeleteUnified={handleDeleteUnified}
+            />
+          )}
+
+          {activeNav === 'loans' && (
+            <LoansView
+              state={state}
+              computedLoans={snapshot.computedLoans}
+              onAddLoan={() => {
+                setEditingLoan(null);
+                setLoanFormOpen(true);
+              }}
+              onEditLoan={(loan) => {
+                setEditingLoan(loan);
+                setLoanFormOpen(true);
+              }}
+              onDeleteLoan={handleRequestDeleteLoan}
+              onPayEmi={(loan) => {
+                setEditingEmiPayment(null);
+                setPayEmiLoan(loan);
+              }}
+            />
+          )}
+
+          {activeNav === 'emi-payments' && (
+            <EmiPaymentsView
+              state={state}
+              computedLoans={snapshot.computedLoans}
+              onPayEmi={(loan) => {
+                setEditingEmiPayment(null);
+                setPayEmiLoan(loan);
+              }}
+              onEditEmiPayment={(payment, loan) => {
+                setEditingEmiPayment(payment);
+                setPayEmiLoan(loan);
+              }}
+              onDeleteEmiPayment={handleRequestDeleteEmiPayment}
+            />
+          )}
+
+          {activeNav === 'income' && (
+            <IncomeView
+              state={state}
+              openModalSignal={openIncomeModalSignal}
+              onSaveIncome={handleSaveIncome}
+              onDeleteIncome={handleRequestDeleteIncome}
+              onSelectMonth={(m) => setState((prev) => ({ ...prev, selectedMonth: m }))}
+            />
+          )}
+
+          {activeNav === 'expenses' && (
+            <ExpensesView
+              state={state}
+              openModalSignal={openExpenseModalSignal}
+              onSaveExpense={handleSaveExpense}
+              onSaveCreditCardPurchase={handleSaveCardTx}
+              onDeleteExpense={handleRequestDeleteExpense}
+              onAddCategory={(cat) => {
+                setState((prev) =>
+                  prev.expenseCategories.some((c) => c.toLowerCase() === cat.toLowerCase())
+                    ? prev
+                    : { ...prev, expenseCategories: [...prev.expenseCategories, cat] }
+                );
+                showToast(`Added category "${cat}".`);
+              }}
+              onDeleteCategory={(cat) => {
+                if (DEFAULT_EXPENSE_CATEGORIES.includes(cat)) return;
+                setState((prev) => ({
+                  ...prev,
+                  expenseCategories: prev.expenseCategories.filter((c) => c !== cat),
+                }));
+                showToast(`Removed category "${cat}".`);
+              }}
+              onSaveBudget={handleSaveBudget}
+              onDeleteBudget={(id) => {
+                setState((prev) => ({
+                  ...prev,
+                  budgets: prev.budgets.filter((b) => b.id !== id),
+                }));
+                showToast('Budget removed.');
+              }}
+              onNavigateToEmi={() => setActiveNav('emi-payments')}
+            />
+          )}
+
+          {activeNav === 'cards' && (
+            <CreditCardsView
+              state={state}
+              computedCards={snapshot.computedCards}
+              onSaveCard={handleSaveCard}
+              onDeleteCard={handleDeleteCard}
+              onSaveCardTx={handleSaveCardTx}
+              onDeleteCardTx={handleDeleteCardTx}
+            />
+          )}
+
+          {activeNav === 'accounts' && (
+            <AccountsView
+              state={state}
+              computedAccounts={snapshot.computedAccounts}
+              onSaveAccount={handleSaveAccount}
+              onDeleteAccount={handleDeleteAccount}
+              onQuickTransfer={() => {
+                setActiveNav('transfers');
+                setOpenTransferModalSignal((s) => s + 1);
+              }}
+            />
+          )}
+
+          {activeNav === 'savings' && (
+            <SavingsView
+              state={state}
+              computedSavings={snapshot.computedSavings}
+              openModalSignal={openSavingsModalSignal}
+              onSaveGoal={handleSaveSavingsGoal}
+              onDeleteGoal={handleDeleteSavingsGoal}
+              onSaveContribution={handleSaveSavingsContribution}
+              onDeleteContribution={(c) => {
+                setPendingConfirm({
+                  title: 'Delete savings record?',
+                  message: 'Your savings progress and account balance will recalculate.',
+                  confirmLabel: 'Delete',
+                  variant: 'danger',
+                  action: () => {
+                    setState((prev) => ({
+                      ...prev,
+                      savingsContributions: prev.savingsContributions.filter((x) => x.id !== c.id),
+                    }));
+                    setPendingConfirm(null);
+                    showToast('Savings record deleted.');
+                  },
+                });
+              }}
+            />
+          )}
+
+          {activeNav === 'investments' && (
+            <InvestmentsView
+              state={state}
+              onSaveInvestment={handleSaveInvestment}
+              onUpdateValuation={handleUpdateInvestmentValuation}
+              onDeleteInvestment={handleDeleteInvestment}
+            />
+          )}
+
+          {activeNav === 'transfers' && (
+            <TransfersView
+              state={state}
+              openModalSignal={openTransferModalSignal}
+              onSaveTransfer={handleSaveTransfer}
+              onDeleteTransfer={handleDeleteTransfer}
+              onNavigateToAccounts={() => setActiveNav('accounts')}
+            />
+          )}
+
+          {activeNav === 'goals' && (
+            <GoalsView
+              state={state}
+              onSaveGoal={handleSaveFinancialGoal}
+              onDeleteGoal={handleDeleteFinancialGoal}
+            />
+          )}
+
+          {activeNav === 'currencies' && (
+            <CurrenciesView
+              state={state}
+              onChangeDashboardCurrency={(code) => {
+                setState((prev) => ({ ...prev, dashboardCurrency: code }));
+                showToast(`Main currency changed to ${code}.`);
+              }}
+              onUpdateCurrencies={(currencies: CurrencyInfo[], updatedAt: string) => {
+                setState((prev) => ({ ...prev, currencies, ratesLastUpdated: updatedAt }));
+              }}
+              onAddCustomCurrency={(currency: CurrencyInfo) => {
+                setState((prev) => ({
+                  ...prev,
+                  currencies: [...prev.currencies, currency],
+                }));
+                showToast(`Added ${currency.code} currency.`);
+              }}
+            />
+          )}
+
+          {activeNav === 'reports' && (
+            <ReportsView
+              state={state}
+              snapshot={snapshot}
+              onRestoreBackup={handleRestoreBackup}
+              onRequestClearData={handleRequestClearData}
+              onRequestResetSample={handleRequestResetSample}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeNav === 'profile' && (
+            <ProfileView
+              state={state}
+              authUser={authUser}
+              hasPin={hasPin}
+              isSyncing={isSyncing}
+              lastSyncedAt={lastSyncedAt}
+              onSignIn={() => void handleSignIn()}
+              onSignOut={() => void handleSignOut()}
+              onManualSync={() => void syncToCloud(state, false)}
+              onSetPin={handleSetPin}
+              onLockNow={() => setIsLocked(true)}
+              onDeleteAccount={handleDeleteCloudAccount}
+              onSaveProfile={handleSaveProfile}
+              onPreviewIntro={() => {
+                setIntroIsPreview(true);
+                setShowIntro(true);
+              }}
+              onRestoreBackup={handleRestoreBackup}
+              onRequestResetSample={handleRequestResetSample}
+              onRequestClearData={handleRequestClearData}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Fixed 5-Item Bottom Navigation Bar (Home, Transactions, Loans, Reports, Profile) */}
+      <nav
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        aria-label="Mobile navigation"
+      >
+        <div className="grid grid-cols-5 h-[58px] items-stretch">
+          {mobileTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active =
+              activeNav === tab.id ||
+              (tab.id === 'transactions' &&
+                (activeNav === 'income' ||
+                  activeNav === 'expenses' ||
+                  activeNav === 'transfers' ||
+                  activeNav === 'cards' ||
+                  activeNav === 'accounts')) ||
+              (tab.id === 'loans' && activeNav === 'emi-payments') ||
+              (tab.id === 'reports' &&
+                (activeNav === 'currencies' ||
+                  activeNav === 'savings' ||
+                  activeNav === 'investments' ||
+                  activeNav === 'goals'));
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveNav(tab.id)}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active ? 'text-emerald-700' : 'text-slate-500 hover:text-[#0B1F3A]'
+                }`}
+              >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-emerald-600"
+                  />
+                )}
+                <Icon className="w-5 h-5" />
+                <span className={`text-[10px] tracking-tight ${active ? 'font-bold' : 'font-semibold'}`}>
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Modals */}
+      <LoanFormModal
+        open={loanFormOpen}
+        editingLoan={editingLoan}
+        currencies={state.currencies}
+        defaultCurrency={state.dashboardCurrency}
+        onClose={() => {
+          setLoanFormOpen(false);
+          setEditingLoan(null);
+        }}
+        onSave={handleSaveLoan}
+      />
+
+      <PayEmiModal
+        open={Boolean(payEmiLoan)}
+        loan={payEmiLoan}
+        defaultMonth={state.selectedMonth}
+        allPayments={state.emiPayments}
+        accounts={state.accounts}
+        currencies={state.currencies}
+        editingPayment={editingEmiPayment}
+        onClose={() => {
+          setPayEmiLoan(null);
+          setEditingEmiPayment(null);
+        }}
+        onSubmit={handleSaveEmiPayment}
+      />
+
+      <NotificationsModal
+        open={notifOpen}
+        alerts={snapshot.alerts}
+        onDismiss={(id) =>
+          setState((prev) => ({
+            ...prev,
+            dismissedAlertIds: [...prev.dismissedAlertIds, id],
+          }))
+        }
+        onClose={() => setNotifOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || ''}
+        message={pendingConfirm?.message || ''}
+        confirmLabel={pendingConfirm?.confirmLabel}
+        variant={pendingConfirm?.variant}
+        onConfirm={() => pendingConfirm?.action()}
+        onCancel={() => setPendingConfirm(null)}
+      />
+
+      <OfflineBanner />
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-50 bg-[#0B1F3A] text-white px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 text-sm font-medium"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}

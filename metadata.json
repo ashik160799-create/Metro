@@ -1,0 +1,6 @@
+{
+  "name": "My Finance Manager",
+  "description": "Mobile-first personal finance and loan management app for tracking salaries, monthly expenses, amortized EMI payments, multiple currencies, and financial reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
