@@ -64,10 +64,31 @@ import {
   auth,
   authFetch,
   completeGoogleRedirectSignIn,
+  deleteFinanceStateFromFirestore,
   getAuthErrorMessage,
+  loadFinanceStateFromFirestore,
   logOut,
+  saveFinanceStateToFirestore,
   signInWithGoogle,
 } from './lib/firebase';
+
+const getDirtyKey = (uid: string) => `my_finance_manager_dirty_u_${uid}_v1`;
+const markLocalDirty = (uid: string | null, dirty: boolean) => {
+  if (!uid) return;
+  try {
+    if (dirty) localStorage.setItem(getDirtyKey(uid), '1');
+    else localStorage.removeItem(getDirtyKey(uid));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+const isLocalDirty = (uid: string): boolean => {
+  try {
+    return localStorage.getItem(getDirtyKey(uid)) === '1';
+  } catch {
+    return false;
+  }
+};
 import {
   BankAccount,
   BankAccountComputed,
@@ -188,7 +209,9 @@ export default function App() {
       skipNextLocalSaveRef.current = false;
       return;
     }
-    saveFinanceState(state, activeStorageUidRef.current);
+    const uid = activeStorageUidRef.current;
+    saveFinanceState(state, uid);
+    if (uid) markLocalDirty(uid, true);
   }, [state, activeStorageUid]);
 
   useEffect(() => {
@@ -197,35 +220,35 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Cloud sync helper
+  // Cloud sync helper — writes directly to Firebase Firestore (works on Vercel & AI Studio)
   const syncToCloud = useCallback(
     async (payload: FinanceState, silent = true): Promise<boolean> => {
-      if (!auth.currentUser || !navigator.onLine) {
-        if (!silent) showToast('Saved locally; will sync when connection returns.');
+      const user = auth.currentUser;
+      if (!user) return false;
+      if (!navigator.onLine) {
+        markLocalDirty(user.uid, true);
+        if (!silent) showToast('Saved locally; will sync automatically when back online.');
         return false;
       }
       setIsSyncing(true);
       try {
-        const res = await authFetch('/api/finance/state', {
+        const syncedAt = await saveFinanceStateToFirestore(
+          user.uid,
+          payload,
+          countUserRecords(payload)
+        );
+        markLocalDirty(user.uid, false);
+        setLastSyncedAt(syncedAt);
+        // Best-effort secondary mirror to Express/PostgreSQL when hosted with backend API
+        void authFetch('/api/finance/state', {
           method: 'PUT',
           body: JSON.stringify({ state: payload }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { syncedAt?: string };
-          setLastSyncedAt(data.syncedAt || new Date().toISOString());
-          if (!silent) showToast('Synced to cloud account.');
-          return true;
-        }
-        if (!silent) {
-          showToast(
-            res.status === 404
-              ? 'Cloud sync server not available on this domain. Data saved locally.'
-              : `Cloud sync failed (${res.status}). Data saved locally.`
-          );
-        }
-        return false;
+        }).catch(() => {});
+        if (!silent) showToast('Synced to Google cloud account.');
+        return true;
       } catch {
-        if (!silent) showToast('Saved locally; will sync when connection returns.');
+        markLocalDirty(user.uid, true);
+        if (!silent) showToast('Saved locally; will sync automatically when connection returns.');
         return false;
       } finally {
         setIsSyncing(false);
@@ -299,39 +322,72 @@ export default function App() {
       setState(userOwnLocalState);
       setAuthError(null);
 
+      const dirtyLocal = isLocalDirty(user.uid);
+      if (!navigator.onLine) return;
+
       try {
-        const res = await authFetch('/api/finance/state');
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          hasCloudData: boolean;
-          hasPin: boolean;
-          state: Partial<FinanceState> | null;
-        };
+        const fsData = await loadFinanceStateFromFirestore(user.uid);
         if (activeStorageUidRef.current !== user.uid) return;
 
-        if (data.hasPin) {
-          setHasPin(true);
+        let cloudState: Partial<FinanceState> | null = fsData.exists ? fsData.state : null;
+        let hasCloudData = Boolean(fsData.exists && fsData.state);
+
+        // If Firestore is empty, check legacy Express/PostgreSQL backend to migrate seamlessly
+        if (!hasCloudData) {
+          try {
+            const res = await authFetch('/api/finance/state');
+            if (res.ok) {
+              const apiData = (await res.json()) as {
+                hasCloudData: boolean;
+                hasPin: boolean;
+                state: Partial<FinanceState> | null;
+              };
+              if (activeStorageUidRef.current !== user.uid) return;
+              if (apiData.hasPin) setHasPin(true);
+              if (apiData.hasCloudData && apiData.state) {
+                cloudState = apiData.state;
+                hasCloudData = true;
+              }
+            }
+          } catch {
+            // Static host (e.g. Vercel) without /api backend — ignore cleanly
+          }
         }
 
-        if (data.hasCloudData && data.state) {
+        if (hasCloudData && cloudState) {
           const freshBase = createEmptyState(
             getCurrentMonthKey(),
-            data.state.dashboardCurrency || 'AED',
+            cloudState.dashboardCurrency || 'AED',
             {
               email: user.email || '',
               fullName: user.displayName || 'MY FINANCE User',
             },
             true
           );
-          const nextState = normalizeFinanceState({
+          let nextState = normalizeFinanceState({
             ...freshBase,
-            ...data.state,
+            ...cloudState,
             selectedMonth: userOwnLocalState.selectedMonth || getCurrentMonthKey(),
           });
-          skipNextSyncRef.current = true;
-          saveFinanceState(nextState, user.uid);
-          setState(nextState);
-          setLastSyncedAt(new Date().toISOString());
+
+          // Preserve offline edits made while disconnected by merging into cloud
+          if (dirtyLocal && userHasOwnLocal) {
+            nextState = mergeFinanceStates(userOwnLocalState, nextState);
+            skipNextSyncRef.current = true;
+            saveFinanceState(nextState, user.uid);
+            setState(nextState);
+            const ok = await syncToCloud(nextState, true);
+            if (ok) showToast('Offline changes synced to Google.');
+          } else {
+            skipNextSyncRef.current = true;
+            saveFinanceState(nextState, user.uid);
+            setState(nextState);
+            setLastSyncedAt(new Date().toISOString());
+            // Mirror legacy PostgreSQL data to Firestore if Firestore didn't have it yet
+            if (!fsData.exists) {
+              void syncToCloud(nextState, true);
+            }
+          }
         } else {
           // Brand new cloud account: auto-sync local guest records into this Google account
           const initialToSync =
@@ -355,7 +411,7 @@ export default function App() {
     return () => unsub();
   }, [syncToCloud, showToast]);
 
-  // Debounced auto-sync to PostgreSQL when signed in & online
+  // Debounced auto-sync to Firestore when signed in & online
   useEffect(() => {
     if (!authUser || activeStorageUid !== authUser.uid) return;
     if (skipNextSyncRef.current) {
@@ -368,16 +424,38 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [state, authUser, activeStorageUid, syncToCloud]);
 
-  // Auto-sync when connectivity returns
+  // Auto-sync offline local changes & guest records the moment connectivity returns
   useEffect(() => {
-    const onOnline = () => {
-      if (auth.currentUser && activeStorageUidRef.current === auth.currentUser.uid) {
-        void syncToCloud(loadFinanceState(auth.currentUser.uid), true);
+    const onOnline = async () => {
+      const user = auth.currentUser;
+      if (!user || activeStorageUidRef.current !== user.uid) return;
+      const dirty = isLocalDirty(user.uid);
+      const guestHasData = hasStoredFinanceState(null);
+      const guestState = guestHasData ? loadFinanceState(null) : null;
+      const guestCount = guestState ? countUserRecords(guestState) : 0;
+
+      if (!dirty && guestCount === 0) return;
+
+      let localState = loadFinanceState(user.uid);
+      if (guestState && guestCount > 0) {
+        localState = mergeFinanceStates(localState, guestState);
+        skipNextSyncRef.current = true;
+        saveFinanceState(localState, user.uid);
+        setState(localState);
+      }
+
+      const ok = await syncToCloud(localState, true);
+      if (ok) {
+        if (guestCount > 0) {
+          clearFinanceState(null);
+          setGuestRecordCount(0);
+        }
+        showToast('Back online — synced local changes to Google.');
       }
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [syncToCloud]);
+  }, [syncToCloud, showToast]);
 
   // Deterministic live financial snapshot across all modules
   const snapshot = useMemo(() => computeFinancialSnapshot(state), [state]);
@@ -484,10 +562,12 @@ export default function App() {
         try {
           const uidToClear = auth.currentUser?.uid ?? activeStorageUidRef.current;
           if (auth.currentUser) {
-            await authFetch('/api/account', { method: 'DELETE' });
+            await deleteFinanceStateFromFirestore(auth.currentUser.uid).catch(() => {});
+            await authFetch('/api/account', { method: 'DELETE' }).catch(() => {});
             await logOut();
           }
           clearFinanceState(uidToClear);
+          markLocalDirty(uidToClear, false);
           localStorage.removeItem(getLocalPinKey(uidToClear));
           hydratedUidRef.current = null;
           activeStorageUidRef.current = null;

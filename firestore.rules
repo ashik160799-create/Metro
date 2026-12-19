@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidUserFinanceState(data, userId) {
+      return data.keys().hasAll(['ownerId', 'version', 'recordCount', 'state', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'version', 'recordCount', 'state', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.version is number
+        && data.version >= 1
+        && data.version <= 100
+        && data.recordCount is number
+        && data.recordCount >= 0
+        && data.recordCount <= 50000
+        && data.state is map
+        && data.state.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/financeState/{docId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && docId == 'current' && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'current'
+        && isValidUserFinanceState(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'current'
+        && isValidUserFinanceState(incoming(), userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['version', 'recordCount', 'state', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'current'
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

@@ -3,6 +3,7 @@
   "appId": "1:165764963298:web:05b8bc89a0d77d935037bb",
   "apiKey": "AIzaSyBp0EnEWleH5oFZFaqmU2mfULoal_43aEo",
   "authDomain": "algo-saloon.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-myfinancemanager-1ec04cdc-4fc0-4f70-96dc-0cb2c7dc58be",
   "storageBucket": "algo-saloon.firebasestorage.app",
   "messagingSenderId": "165764963298",
   "measurementId": "",

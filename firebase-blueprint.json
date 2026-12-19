@@ -1,0 +1,49 @@
+{
+  "entities": {
+    "UserFinanceState": {
+      "title": "User Finance State",
+      "description": "Private snapshot of a signed-in user's complete personal finance records (loans, EMI payments, incomes, expenses, accounts, cards, savings, investments, goals, transfers, budgets, settings).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "version": {
+          "type": "number",
+          "description": "Schema version of the finance state payload."
+        },
+        "recordCount": {
+          "type": "number",
+          "description": "Total count of financial records stored in state."
+        },
+        "state": {
+          "type": "object",
+          "description": "Normalized FinanceState map using native Firestore maps and lists."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "version", "recordCount", "state", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/financeState/{docId}": {
+      "schema": {
+        "$ref": "#/entities/UserFinanceState"
+      },
+      "description": "Stores each authenticated user's single private financeState document at docId = 'current'."
+    }
+  }
+}
