@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CalendarCheck, CheckCircle2, Edit3, Trash2 } from 'lucide-react';
 import { EmiPayment, EmiStatus, FinanceState, LoanComputed } from '../types/finance';
-import { convertCurrency, formatMoney } from '../utils/currency';
+import { convertCurrency, formatDualMoney, formatMoney } from '../utils/currency';
 import { FinancialSnapshot } from '../utils/financeEngine';
 import { formatMonthLabel, formatShortMonthLabel } from '../utils/loanMath';
 
@@ -236,7 +236,7 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                         Paid on <span className="font-num font-semibold">{item.paidPayment.paymentDate}</span> ·
                         Reduced loan by{' '}
                         <span className="font-num font-semibold">
-                          {formatMoney(item.paidPayment.principalComponent, item.paidPayment.currency, state.currencies)}
+                          {formatDualMoney(item.paidPayment.principalComponent, item.paidPayment.currency, dashCurr, state.currencies)}
                         </span>
                       </p>
                     ) : (
@@ -252,25 +252,14 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                   <div className="flex items-center justify-between sm:justify-end gap-4">
                     <div className="text-left sm:text-right">
                       <p className="font-num text-base font-bold text-[#0B1F3A]">
-                        {formatMoney(item.amount, item.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
+                        {formatDualMoney(item.amount, item.currency, dashCurr, state.currencies, {
+                          convertedOverride: item.convertedAmount,
                         })}
-                        {item.currency !== dashCurr && (
-                          <span className="ml-1 text-xs font-semibold text-slate-500">
-                            (
-                            {formatMoney(item.convertedAmount, dashCurr, state.currencies, {
-                              hideDecimalsIfWhole: true,
-                            })}
-                            )
-                          </span>
-                        )}
                       </p>
                       <p className="text-xs text-slate-500">
                         Principal{' '}
                         <span className="font-num font-semibold text-emerald-700">
-                          {formatMoney(item.principalComponent, item.currency, state.currencies, {
-                            hideDecimalsIfWhole: true,
-                          })}
+                          {formatDualMoney(item.principalComponent, item.currency, dashCurr, state.currencies)}
                         </span>
                       </p>
                     </div>
@@ -406,11 +395,11 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                     <p className="text-xs text-slate-600 mt-0.5">
                       Principal:{' '}
                       <span className="font-num font-bold text-emerald-700">
-                        {formatMoney(payment.principalComponent, payment.currency, state.currencies)}
+                        {formatDualMoney(payment.principalComponent, payment.currency, dashCurr, state.currencies)}
                       </span>{' '}
                       · Interest:{' '}
                       <span className="font-num font-semibold text-[#0B1F3A]">
-                        {formatMoney(payment.interestComponent, payment.currency, state.currencies)}
+                        {formatDualMoney(payment.interestComponent, payment.currency, dashCurr, state.currencies)}
                       </span>
                     </p>
                     {payment.notes && (
@@ -421,25 +410,11 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                   <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                     <div className="text-left sm:text-right">
                       <p className="font-num text-base font-extrabold text-[#0B1F3A]">
-                        {formatMoney(payment.totalAmount, payment.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
-                        })}
-                        {payment.currency !== dashCurr && (
-                          <span className="ml-1 text-xs font-semibold text-slate-500">
-                            (
-                            {formatMoney(
-                              convertCurrency(
-                                payment.totalAmount,
-                                payment.currency,
-                                dashCurr,
-                                state.currencies
-                              ),
-                              dashCurr,
-                              state.currencies,
-                              { hideDecimalsIfWhole: true }
-                            )}
-                            )
-                          </span>
+                        {formatDualMoney(
+                          payment.totalAmount,
+                          payment.currency,
+                          dashCurr,
+                          state.currencies
                         )}
                       </p>
                     </div>

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Pencil, Plus, RefreshCw, Trash2, TrendingUp, X } from 'lucide-react';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { CurrencyCode, FinanceState, InvestmentCategory, InvestmentItem } from '../types/finance';
-import { convertCurrency, formatMoney } from '../utils/currency';
+import { convertCurrency, formatDualMoney, formatMoney } from '../utils/currency';
 import { addMoney, percentOf, roundMoney, subMoney, sumMoney } from '../utils/decimal';
 import { getTodayDateString } from '../utils/loanMath';
 
@@ -248,17 +248,13 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   <div>
                     <p className="text-[11px] text-slate-500">Invested</p>
                     <p className="font-num text-sm font-bold text-slate-700">
-                      {formatMoney(inv.purchaseAmount, inv.currency, state.currencies, {
-                        hideDecimalsIfWhole: true,
-                      })}
+                      {formatDualMoney(inv.purchaseAmount, inv.currency, dashCurr, state.currencies)}
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] text-slate-500">Current Value</p>
                     <p className="font-num text-sm font-bold text-[#0B1F3A]">
-                      {formatMoney(inv.currentValuation, inv.currency, state.currencies, {
-                        hideDecimalsIfWhole: true,
-                      })}
+                      {formatDualMoney(inv.currentValuation, inv.currency, dashCurr, state.currencies)}
                     </p>
                   </div>
                   <div className="text-right">

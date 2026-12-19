@@ -78,6 +78,30 @@ export function formatMoney(
   return `${sign}${info.symbol}${needsSpace ? ' ' : ''}${formattedNumber}`;
 }
 
+/**
+ * Format an amount showing the primary dashboard currency FIRST, followed by the
+ * original foreign currency in parentheses when different (e.g. "AED 199.10 (₹4,600)").
+ */
+export function formatDualMoney(
+  amount: number,
+  currencyCode: CurrencyCode,
+  primaryCurrency: CurrencyCode,
+  currencies: CurrencyInfo[],
+  options?: { hideDecimalsIfWhole?: boolean; convertedOverride?: number }
+): string {
+  const opts = { hideDecimalsIfWhole: options?.hideDecimalsIfWhole ?? true };
+  if (currencyCode === primaryCurrency) {
+    return formatMoney(amount, primaryCurrency, currencies, opts);
+  }
+  const converted =
+    options?.convertedOverride !== undefined
+      ? options.convertedOverride
+      : convertCurrency(amount, currencyCode, primaryCurrency, currencies);
+  const primaryStr = formatMoney(converted, primaryCurrency, currencies, opts);
+  const origStr = formatMoney(amount, currencyCode, currencies, opts);
+  return `${primaryStr} (${origStr})`;
+}
+
 export function getExchangeRate(
   fromCode: CurrencyCode,
   toCode: CurrencyCode,

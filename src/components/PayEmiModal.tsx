@@ -7,7 +7,7 @@ import {
   EmiPaymentType,
   LoanComputed,
 } from '../types/finance';
-import { formatMoney } from '../utils/currency';
+import { formatDualMoney } from '../utils/currency';
 import { getCurrentRateToAed } from '../utils/financeEngine';
 import {
   calculateNextEmiSplit,
@@ -23,6 +23,7 @@ interface PayEmiModalProps {
   allPayments: EmiPayment[];
   accounts: BankAccount[];
   currencies: CurrencyInfo[];
+  dashboardCurrency?: string;
   editingPayment?: EmiPayment | null;
   onClose: () => void;
   onSubmit: (payment: Omit<EmiPayment, 'id' | 'createdAt'>, editingId?: string) => void;
@@ -52,6 +53,7 @@ export const PayEmiModal: React.FC<PayEmiModalProps> = ({
   allPayments,
   accounts,
   currencies,
+  dashboardCurrency,
   editingPayment,
   onClose,
   onSubmit,
@@ -410,28 +412,28 @@ export const PayEmiModal: React.FC<PayEmiModalProps> = ({
 
           {/* Live Summary */}
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2 text-xs">
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-700">Principal Repaid</span>
-              <span className="font-num font-bold text-emerald-800">
-                {formatMoney(finalPrincipal, loan.currency, currencies)}
+              <span className="font-num font-bold text-emerald-800 text-right">
+                {formatDualMoney(finalPrincipal, loan.currency, dashboardCurrency || loan.currency, currencies)}
               </span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-700">Interest Component</span>
-              <span className="font-num font-semibold text-slate-700">
-                {formatMoney(finalInterest, loan.currency, currencies)}
+              <span className="font-num font-semibold text-slate-700 text-right">
+                {formatDualMoney(finalInterest, loan.currency, dashboardCurrency || loan.currency, currencies)}
               </span>
             </div>
-            <div className="flex justify-between pt-2 border-t border-emerald-200/80">
+            <div className="flex justify-between gap-2 pt-2 border-t border-emerald-200/80">
               <span className="font-bold text-[#0B1F3A]">Total Payment</span>
-              <span className="font-num font-bold text-sm text-[#0B1F3A]">
-                {formatMoney(finalTotal, loan.currency, currencies)}
+              <span className="font-num font-bold text-sm text-[#0B1F3A] text-right">
+                {formatDualMoney(finalTotal, loan.currency, dashboardCurrency || loan.currency, currencies)}
               </span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-700">New Loan Balance</span>
-              <span className="font-num font-bold text-[#0B1F3A]">
-                {formatMoney(projectedBalance, loan.currency, currencies)}
+              <span className="font-num font-bold text-[#0B1F3A] text-right">
+                {formatDualMoney(projectedBalance, loan.currency, dashboardCurrency || loan.currency, currencies)}
               </span>
             </div>
           </div>

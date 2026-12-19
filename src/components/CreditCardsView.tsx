@@ -7,7 +7,7 @@ import {
   CurrencyCode,
   FinanceState,
 } from '../types/finance';
-import { formatMoney } from '../utils/currency';
+import { formatDualMoney } from '../utils/currency';
 import { roundMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
 import { getTodayDateString } from '../utils/loanMath';
@@ -133,6 +133,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
     b.date.localeCompare(a.date)
   );
   const cardMap = new Map(state.creditCards.map((c) => [c.id, `${c.bankName} ${c.cardName}`]));
+  const dashCurr = state.dashboardCurrency;
 
   return (
     <div className="space-y-5">
@@ -206,25 +207,19 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                 <div className="p-3 rounded-2xl bg-red-50/60 border border-red-100">
                   <p className="text-[11px] text-slate-600">Outstanding</p>
                   <p className="font-num text-sm sm:text-base font-bold text-red-600 mt-0.5">
-                    {formatMoney(card.outstandingBalance, card.currency, state.currencies, {
-                      hideDecimalsIfWhole: true,
-                    })}
+                    {formatDualMoney(card.outstandingBalance, card.currency, dashCurr, state.currencies)}
                   </p>
                 </div>
                 <div className="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-100">
                   <p className="text-[11px] text-slate-600">Available Credit</p>
                   <p className="font-num text-sm sm:text-base font-bold text-emerald-700 mt-0.5">
-                    {formatMoney(card.availableCredit, card.currency, state.currencies, {
-                      hideDecimalsIfWhole: true,
-                    })}
+                    {formatDualMoney(card.availableCredit, card.currency, dashCurr, state.currencies)}
                   </p>
                 </div>
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
                   <p className="text-[11px] text-slate-600">Credit Limit</p>
                   <p className="font-num text-sm sm:text-base font-bold text-[#0B1F3A] mt-0.5">
-                    {formatMoney(card.creditLimit, card.currency, state.currencies, {
-                      hideDecimalsIfWhole: true,
-                    })}
+                    {formatDualMoney(card.creditLimit, card.currency, dashCurr, state.currencies)}
                   </p>
                 </div>
               </div>
@@ -292,7 +287,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                     }`}
                   >
                     {tx.txType === 'bill_payment' ? 'Paid ' : '+'}
-                    {formatMoney(tx.amount, tx.currency, state.currencies)}
+                    {formatDualMoney(tx.amount, tx.currency, dashCurr, state.currencies)}
                   </p>
                   <button
                     type="button"

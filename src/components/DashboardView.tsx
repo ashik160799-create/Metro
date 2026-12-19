@@ -194,7 +194,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   state.currencies,
                   { hideDecimalsIfWhole: true }
                 )}`
-              : `${shortMonth} expenses (excl. EMI)`}
+              : snapshot.recurringPendingExpensesTotal > 0
+                ? snapshot.actualNonEmiExpenses > 0
+                  ? `Incl. ${formatMoney(
+                      snapshot.recurringPendingExpensesTotal,
+                      dashCurr,
+                      state.currencies,
+                      { hideDecimalsIfWhole: true }
+                    )} recurring`
+                  : `${formatMoney(
+                      snapshot.recurringPendingExpensesTotal,
+                      dashCurr,
+                      state.currencies,
+                      { hideDecimalsIfWhole: true }
+                    )} auto-recurring`
+                : `${shortMonth} expenses (excl. EMI)`}
           </p>
         </button>
 

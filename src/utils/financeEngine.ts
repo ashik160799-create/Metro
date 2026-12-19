@@ -5,6 +5,7 @@ import {
   CurrencyCode,
   CurrencyInfo,
   EmiScheduleItem,
+  ExpenseEntry,
   FinanceState,
   LoanComputed,
   SavingsGoalComputed,
@@ -19,6 +20,7 @@ import {
   computeLoanState,
   formatShortMonthLabel,
   getBudgetMonthForSalaryDate,
+  getDefaultPaymentDateForMonth,
   getDueDateForMonth,
   getMonthKeyFromDate,
   getOverdueInstallmentsForLoan,
@@ -505,7 +507,10 @@ export interface FinancialSnapshot {
   totalMonthIncome: number;
   directExpensesMonth: number;
   ccPurchasesMonth: number;
-  monthlyNonEmiExpenses: number; // Actual non-EMI expenses + CC purchases for selectedMonth
+  monthlyNonEmiExpenses: number; // Actual non-EMI expenses + CC purchases + pending recurring for selectedMonth
+  actualNonEmiExpenses: number; // Actual recorded non-EMI expenses + CC purchases only
+  recurringPendingForMonth: ExpenseEntry[]; // Recurring expenses from earlier months continuing into selectedMonth (not yet recorded)
+  recurringPendingExpensesTotal: number;
   totalMonthExpenses: number; // Direct non-EMI expenses + CC purchases + EMI paid (never double-counted!)
   totalMonthEmiPaid: number;
   totalMonthSavingsAdded: number;
@@ -561,6 +566,43 @@ export interface FinancialSnapshot {
   expenseCategoryBreakdown: { category: string; amount: number; pct: number }[];
   // Alerts & Notifications
   alerts: AppAlert[];
+}
+
+export function getPendingRecurringExpensesForMonth(
+  expenses: ExpenseEntry[],
+  targetMonthKey: string
+): ExpenseEntry[] {
+  const actualKeys = new Set(
+    expenses
+      .filter((e) => e.monthKey === targetMonthKey && e.category.toLowerCase() !== 'loan emi')
+      .map((e) => `${e.category.toLowerCase()}::${e.description.toLowerCase().trim()}`)
+  );
+  const seen = new Set<string>();
+  const latestEarlier = [...expenses]
+    .filter(
+      (e) =>
+        Boolean(e.isRecurring) &&
+        e.monthKey < targetMonthKey &&
+        e.category.toLowerCase() !== 'loan emi'
+    )
+    .sort((a, b) => b.monthKey.localeCompare(a.monthKey) || b.date.localeCompare(a.date));
+
+  const pending: ExpenseEntry[] = [];
+  for (const exp of latestEarlier) {
+    const key = `${exp.category.toLowerCase()}::${exp.description.toLowerCase().trim()}`;
+    if (seen.has(key) || actualKeys.has(key)) continue;
+    seen.add(key);
+    const origDay = parseInt((exp.date || '').slice(8, 10), 10) || 1;
+    pending.push({
+      ...exp,
+      id: `rec-pending-${exp.id}-${targetMonthKey}`,
+      date: getDefaultPaymentDateForMonth(targetMonthKey, origDay),
+      monthKey: targetMonthKey,
+    });
+  }
+  return pending.sort(
+    (a, b) => a.date.localeCompare(b.date) || a.description.localeCompare(b.description)
+  );
 }
 
 function classifyExpenseBucket(category: string): 'family' | 'room' | 'food' | 'other' {
@@ -985,7 +1027,14 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     addMoney(familyTransfers, roomExpenses),
     addMoney(foodExpenses, otherExpenses)
   );
-  const monthlyNonEmiExpenses = totalMonthlyExpenses;
+  const actualNonEmiExpenses = totalMonthlyExpenses;
+  const recurringPendingForMonth = getPendingRecurringExpensesForMonth(state.expenses, monthKey);
+  const recurringPendingExpensesTotal = sumMoney(
+    recurringPendingForMonth.map((e) =>
+      roundMoney(convertCurrency(e.amount, e.currency, dashCurr, state.currencies))
+    )
+  );
+  const monthlyNonEmiExpenses = addMoney(actualNonEmiExpenses, recurringPendingExpensesTotal);
   const monthlySaveBalance = subMoney(
     subMoney(monthlySalary, monthlyNonEmiExpenses),
     totalMonthEmiCommitment
@@ -1713,6 +1762,9 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     directExpensesMonth,
     ccPurchasesMonth,
     monthlyNonEmiExpenses,
+    actualNonEmiExpenses,
+    recurringPendingForMonth,
+    recurringPendingExpensesTotal,
     totalMonthExpenses,
     totalMonthEmiPaid,
     totalMonthSavingsAdded,

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeftRight, Building2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { AccountType, BankAccount, BankAccountComputed, CurrencyCode, FinanceState } from '../types/finance';
-import { formatMoney } from '../utils/currency';
+import { formatDualMoney, formatMoney } from '../utils/currency';
 import { roundMoney, sumMoney } from '../utils/decimal';
 
 interface AccountsViewProps {
@@ -167,17 +167,14 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                       acc.currentBalance >= 0 ? 'text-[#0B1F3A]' : 'text-red-600'
                     }`}
                   >
-                    {formatMoney(acc.currentBalance, acc.currency, state.currencies)}
+                    {formatDualMoney(acc.currentBalance, acc.currency, dashCurr, state.currencies, {
+                      convertedOverride: acc.convertedBalance,
+                    })}
                   </p>
                 </div>
                 <div className="text-right">
-                  {acc.currency !== dashCurr && (
-                    <p className="font-num text-xs font-semibold text-slate-600">
-                      ≈ {formatMoney(acc.convertedBalance, dashCurr, state.currencies)}
-                    </p>
-                  )}
                   <p className="font-num text-[11px] text-slate-400">
-                    Opening: {formatMoney(acc.openingBalance, acc.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    Opening: {formatDualMoney(acc.openingBalance, acc.currency, dashCurr, state.currencies)}
                   </p>
                 </div>
               </div>

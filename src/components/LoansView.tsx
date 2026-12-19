@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { FinanceState, Loan, LoanComputed } from '../types/finance';
-import { convertCurrency, formatMoney } from '../utils/currency';
+import { convertCurrency, formatDualMoney, formatMoney } from '../utils/currency';
 import {
   buildAmortizationSchedule,
   formatShortMonthLabel,
@@ -309,46 +309,20 @@ export const LoansView: React.FC<LoansViewProps> = ({
                   <div className="mt-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                     <div>
                       <p className="text-xs text-slate-600">Still Left to Pay</p>
-                      <p className="font-num text-3xl font-extrabold text-[#0B1F3A] mt-0.5">
-                        {formatMoney(loan.outstandingBalance, loan.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
-                        })}
+                      <p className="font-num text-2xl sm:text-3xl font-extrabold text-[#0B1F3A] mt-0.5">
+                        {formatDualMoney(
+                          loan.outstandingBalance,
+                          loan.currency,
+                          dashCurr,
+                          state.currencies,
+                          { convertedOverride: convertedBal }
+                        )}
                       </p>
-                      {loan.currency !== dashCurr && (
-                        <p className="text-xs text-slate-600 font-num mt-0.5">
-                          ≈{' '}
-                          {formatMoney(convertedBal, dashCurr, state.currencies, {
-                            hideDecimalsIfWhole: true,
-                          })}{' '}
-                          in {dashCurr}
-                        </p>
-                      )}
                     </div>
                     <div className="text-left sm:text-right">
                       <p className="text-xs text-slate-600">Original Loan</p>
                       <p className="font-num text-base font-bold text-[#0B1F3A] mt-0.5">
-                        {formatMoney(loan.originalAmount, loan.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
-                        })}
-                        {loan.currency !== dashCurr && (
-                          <span className="block sm:inline sm:ml-1 text-xs font-semibold text-slate-500">
-                            (
-                            {formatMoney(
-                              round2(
-                                convertCurrency(
-                                  loan.originalAmount,
-                                  loan.currency,
-                                  dashCurr,
-                                  state.currencies
-                                )
-                              ),
-                              dashCurr,
-                              state.currencies,
-                              { hideDecimalsIfWhole: true }
-                            )}
-                            )
-                          </span>
-                        )}
+                        {formatDualMoney(loan.originalAmount, loan.currency, dashCurr, state.currencies)}
                       </p>
                     </div>
                   </div>
@@ -364,20 +338,14 @@ export const LoansView: React.FC<LoansViewProps> = ({
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-num font-bold text-emerald-700">
                         {loan.progressPercent.toFixed(1)}% paid off (
-                        {formatMoney(loan.totalPrincipalPaid, loan.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
-                        })}
+                        {formatDualMoney(loan.totalPrincipalPaid, loan.currency, dashCurr, state.currencies)}
                         )
                       </span>
                       <span className="font-num text-slate-600">
                         Total paid:{' '}
-                        {formatMoney(loan.totalPaid, loan.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
-                        })}{' '}
+                        {formatDualMoney(loan.totalPaid, loan.currency, dashCurr, state.currencies)}{' '}
                         (Interest:{' '}
-                        {formatMoney(loan.totalInterestPaid, loan.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
-                        })}
+                        {formatDualMoney(loan.totalInterestPaid, loan.currency, dashCurr, state.currencies)}
                         )
                       </span>
                     </div>
@@ -388,28 +356,7 @@ export const LoansView: React.FC<LoansViewProps> = ({
                     <div>
                       <p className="text-slate-600">Monthly EMI</p>
                       <p className="font-num font-bold text-[#0B1F3A] mt-0.5">
-                        {formatMoney(loan.monthlyEmi, loan.currency, state.currencies, {
-                          hideDecimalsIfWhole: true,
-                        })}
-                        {loan.currency !== dashCurr && (
-                          <span className="block text-[11px] font-semibold text-slate-500">
-                            (
-                            {formatMoney(
-                              round2(
-                                convertCurrency(
-                                  loan.monthlyEmi,
-                                  loan.currency,
-                                  dashCurr,
-                                  state.currencies
-                                )
-                              ),
-                              dashCurr,
-                              state.currencies,
-                              { hideDecimalsIfWhole: true }
-                            )}
-                            )
-                          </span>
-                        )}
+                        {formatDualMoney(loan.monthlyEmi, loan.currency, dashCurr, state.currencies)}
                       </p>
                     </div>
                     <div>
@@ -490,35 +437,14 @@ export const LoansView: React.FC<LoansViewProps> = ({
                                 <p className="text-[11px] text-slate-500 font-num">
                                   Paid {p.paymentDate} · Principal{' '}
                                   <span className="text-emerald-700 font-semibold">
-                                    {formatMoney(p.principalComponent, p.currency, state.currencies)}
+                                    {formatDualMoney(p.principalComponent, p.currency, dashCurr, state.currencies)}
                                   </span>{' '}
-                                  · Interest {formatMoney(p.interestComponent, p.currency, state.currencies)}
+                                  · Interest {formatDualMoney(p.interestComponent, p.currency, dashCurr, state.currencies)}
                                 </p>
                               </div>
                               <div className="text-right shrink-0">
                                 <p className="font-num font-bold text-[#0B1F3A]">
-                                  {formatMoney(p.totalAmount, p.currency, state.currencies, {
-                                    hideDecimalsIfWhole: true,
-                                  })}
-                                  {p.currency !== dashCurr && (
-                                    <span className="block text-[11px] font-semibold text-slate-500">
-                                      (
-                                      {formatMoney(
-                                        round2(
-                                          convertCurrency(
-                                            p.totalAmount,
-                                            p.currency,
-                                            dashCurr,
-                                            state.currencies
-                                          )
-                                        ),
-                                        dashCurr,
-                                        state.currencies,
-                                        { hideDecimalsIfWhole: true }
-                                      )}
-                                      )
-                                    </span>
-                                  )}
+                                  {formatDualMoney(p.totalAmount, p.currency, dashCurr, state.currencies)}
                                 </p>
                                 <p className="text-[10px] font-bold text-emerald-700">Paid</p>
                               </div>
@@ -564,17 +490,17 @@ export const LoansView: React.FC<LoansViewProps> = ({
                               <td className="py-2 px-3 whitespace-nowrap">
                                 {formatShortMonthLabel(row.monthKey)}
                               </td>
-                              <td className="py-2 px-3 text-right font-num font-medium">
-                                {formatMoney(row.emi, loan.currency, state.currencies)}
+                              <td className="py-2 px-3 text-right font-num font-medium whitespace-nowrap">
+                                {formatDualMoney(row.emi, loan.currency, dashCurr, state.currencies)}
                               </td>
-                              <td className="py-2 px-3 text-right font-num text-emerald-700 font-semibold">
-                                {formatMoney(row.principal, loan.currency, state.currencies)}
+                              <td className="py-2 px-3 text-right font-num text-emerald-700 font-semibold whitespace-nowrap">
+                                {formatDualMoney(row.principal, loan.currency, dashCurr, state.currencies)}
                               </td>
-                              <td className="py-2 px-3 text-right font-num text-slate-600">
-                                {formatMoney(row.interest, loan.currency, state.currencies)}
+                              <td className="py-2 px-3 text-right font-num text-slate-600 whitespace-nowrap">
+                                {formatDualMoney(row.interest, loan.currency, dashCurr, state.currencies)}
                               </td>
-                              <td className="py-2 px-3 text-right font-num font-bold text-[#0B1F3A]">
-                                {formatMoney(row.closingBalance, loan.currency, state.currencies)}
+                              <td className="py-2 px-3 text-right font-num font-bold text-[#0B1F3A] whitespace-nowrap">
+                                {formatDualMoney(row.closingBalance, loan.currency, dashCurr, state.currencies)}
                               </td>
                               <td className="py-2 px-3 text-right whitespace-nowrap">
                                 <span

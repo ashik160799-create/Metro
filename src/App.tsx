@@ -1020,6 +1020,96 @@ export default function App() {
     showToast(editingId ? 'Expense updated.' : 'Expense added.');
   };
 
+  const handleAddPendingRecurring = (template: ExpenseEntry) => {
+    const key = `${template.category.toLowerCase()}::${template.description.toLowerCase().trim()}`;
+    setState((prev) => {
+      const exists = prev.expenses.some(
+        (e) =>
+          e.monthKey === template.monthKey &&
+          `${e.category.toLowerCase()}::${e.description.toLowerCase().trim()}` === key
+      );
+      if (exists) return prev;
+      const newId = makeId('exp');
+      const newEntry: ExpenseEntry = {
+        ...template,
+        id: newId,
+        isRecurring: true,
+        exchangeRateToBase: getCurrentRateToAed(template.currency, prev.currencies),
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        expenses: [newEntry, ...prev.expenses],
+        auditLogs: withAudit(
+          prev,
+          'create',
+          'expense',
+          newId,
+          `Recorded recurring expense ${template.description} (${template.currency} ${template.amount}) for ${template.monthKey}`
+        ),
+      };
+    });
+    showToast(`Added "${template.description}" to ${template.monthKey}.`);
+  };
+
+  const handleAddAllPendingRecurring = (templates: ExpenseEntry[]) => {
+    if (templates.length === 0) return;
+    setState((prev) => {
+      const existingKeys = new Set(
+        prev.expenses
+          .filter((e) => e.monthKey === prev.selectedMonth)
+          .map((e) => `${e.category.toLowerCase()}::${e.description.toLowerCase().trim()}`)
+      );
+      const additions: ExpenseEntry[] = [];
+      for (const template of templates) {
+        const key = `${template.category.toLowerCase()}::${template.description.toLowerCase().trim()}`;
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        additions.push({
+          ...template,
+          id: makeId('exp'),
+          isRecurring: true,
+          exchangeRateToBase: getCurrentRateToAed(template.currency, prev.currencies),
+          createdAt: new Date().toISOString(),
+        });
+      }
+      if (additions.length === 0) return prev;
+      return {
+        ...prev,
+        expenses: [...additions, ...prev.expenses],
+        auditLogs: withAudit(
+          prev,
+          'create',
+          'expense',
+          additions[0].id,
+          `Recorded ${additions.length} recurring expenses for ${prev.selectedMonth}`
+        ),
+      };
+    });
+    showToast(`Added ${templates.length} recurring expenses.`);
+  };
+
+  const handleStopRecurringExpense = (template: ExpenseEntry) => {
+    const key = `${template.category.toLowerCase()}::${template.description.toLowerCase().trim()}`;
+    setState((prev) => ({
+      ...prev,
+      expenses: prev.expenses.map((e) =>
+        e.monthKey < template.monthKey &&
+        `${e.category.toLowerCase()}::${e.description.toLowerCase().trim()}` === key
+          ? { ...e, isRecurring: false }
+          : e
+      ),
+      auditLogs: withAudit(
+        prev,
+        'update',
+        'expense',
+        template.id,
+        `Stopped recurring expense ${template.description}`
+      ),
+    }));
+    showToast(`Stopped repeating "${template.description}" for future months.`);
+  };
+
   const handleRequestDeleteExpense = (entry: ExpenseEntry) => {
     setPendingConfirm({
       title: `Delete "${entry.description}"?`,
@@ -1672,6 +1762,9 @@ export default function App() {
               onSaveExpense={handleSaveExpense}
               onSaveCreditCardPurchase={handleSaveCardTx}
               onDeleteExpense={handleRequestDeleteExpense}
+              onAddPendingRecurring={handleAddPendingRecurring}
+              onAddAllPendingRecurring={handleAddAllPendingRecurring}
+              onStopRecurring={handleStopRecurringExpense}
               onAddCategory={(cat) => {
                 setState((prev) =>
                   prev.expenseCategories.some((c) => c.toLowerCase() === cat.toLowerCase())
@@ -1915,6 +2008,7 @@ export default function App() {
         allPayments={state.emiPayments}
         accounts={state.accounts}
         currencies={state.currencies}
+        dashboardCurrency={state.dashboardCurrency}
         editingPayment={editingEmiPayment}
         onClose={() => {
           setPayEmiLoan(null);

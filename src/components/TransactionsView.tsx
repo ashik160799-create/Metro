@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { FinanceState, NavSection, UnifiedTransaction, UnifiedTxType } from '../types/finance';
-import { formatMoney } from '../utils/currency';
+import { formatDualMoney, formatMoney } from '../utils/currency';
 
 interface TransactionsViewProps {
   state: FinanceState;
@@ -293,13 +293,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                           }`}
                         >
                           {tx.direction === 'in' ? '+' : tx.direction === 'out' ? '-' : ''}
-                          {formatMoney(tx.amount, tx.currency, state.currencies)}
+                          {formatDualMoney(
+                            tx.amount,
+                            tx.currency,
+                            state.dashboardCurrency,
+                            state.currencies,
+                            { convertedOverride: tx.convertedAmount }
+                          )}
                         </p>
-                        {tx.currency !== state.dashboardCurrency && (
-                          <p className="font-num text-[11px] text-slate-500">
-                            ≈ {formatMoney(tx.convertedAmount, state.dashboardCurrency, state.currencies)}
-                          </p>
-                        )}
                       </div>
                       <button
                         type="button"

@@ -7,7 +7,7 @@ import {
   SavingsGoal,
   SavingsGoalComputed,
 } from '../types/finance';
-import { formatMoney } from '../utils/currency';
+import { formatDualMoney, formatMoney } from '../utils/currency';
 import { roundMoney, sumMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
 import { convertCurrency } from '../utils/currency';
@@ -244,13 +244,11 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
               <div>
                 <div className="flex items-baseline justify-between mb-1.5">
                   <span className="font-num text-xl font-bold text-emerald-700">
-                    {formatMoney(goal.currentSaved, goal.currency, state.currencies)}
+                    {formatDualMoney(goal.currentSaved, goal.currency, dashCurr, state.currencies)}
                   </span>
                   <span className="font-num text-xs font-bold text-[#0B1F3A]">
                     {goal.progressPercent.toFixed(0)}% of{' '}
-                    {formatMoney(goal.targetAmount, goal.currency, state.currencies, {
-                      hideDecimalsIfWhole: true,
-                    })}
+                    {formatDualMoney(goal.targetAmount, goal.currency, dashCurr, state.currencies)}
                   </span>
                 </div>
                 <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
@@ -310,7 +308,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                     }`}
                   >
                     {c.txType === 'contribution' ? '+' : '-'}
-                    {formatMoney(c.amount, c.currency, state.currencies)}
+                    {formatDualMoney(c.amount, c.currency, dashCurr, state.currencies)}
                   </span>
                   <button
                     type="button"

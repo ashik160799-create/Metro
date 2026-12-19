@@ -26,7 +26,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { FinanceState, NavSection } from '../types/finance';
-import { formatMoney } from '../utils/currency';
+import { formatDualMoney, formatMoney } from '../utils/currency';
 import { addMoney, subMoney, sumMoney } from '../utils/decimal';
 import {
   downloadJsonBackup,
@@ -579,12 +579,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       style={{ width: `${loan.progressPercent}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-num">
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-num gap-2">
                     <span>
-                      Paid: {formatMoney(loan.totalPrincipalPaid, loan.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                      Paid: {formatDualMoney(loan.totalPrincipalPaid, loan.currency, dashCurr, state.currencies)}
                     </span>
-                    <span>
-                      Left: {formatMoney(loan.outstandingBalance, loan.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    <span className="text-right">
+                      Left: {formatDualMoney(loan.outstandingBalance, loan.currency, dashCurr, state.currencies)}
                     </span>
                   </div>
                 </div>
@@ -616,12 +616,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       style={{ width: `${goal.progressPercent}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-num">
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-num gap-2">
                     <span>
-                      Saved: {formatMoney(goal.currentSaved, goal.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                      Saved: {formatDualMoney(goal.currentSaved, goal.currency, dashCurr, state.currencies)}
                     </span>
-                    <span>
-                      Target: {formatMoney(goal.targetAmount, goal.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    <span className="text-right">
+                      Target: {formatDualMoney(goal.targetAmount, goal.currency, dashCurr, state.currencies)}
                     </span>
                   </div>
                 </div>

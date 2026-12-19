@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Banknote, Calendar, CheckCircle2, Clock, Pencil, Plus, Repeat, RotateCcw, Trash2, X } from 'lucide-react';
 import { CurrencyCode, FinanceState, IncomeEntry, IncomeType, UpcomingSalary } from '../types/finance';
-import { convertCurrency, formatMoney } from '../utils/currency';
+import { convertCurrency, formatDualMoney, formatMoney } from '../utils/currency';
 import { addMoney, roundMoney, sumMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
 import {
@@ -409,7 +409,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
 
                   <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
                     <p className="font-num text-sm sm:text-base font-bold text-[#0B1F3A] mr-1">
-                      {formatMoney(item.amount, item.currency, state.currencies)}
+                      {formatDualMoney(item.amount, item.currency, dashCurr, state.currencies)}
                     </p>
 
                     {!isReceived ? (
@@ -488,15 +488,15 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                   </p>
                   {entry.type === 'salary' && (
                     <p className="text-[11px] text-slate-500 font-num mt-0.5">
-                      Basic {formatMoney(entry.basicSalary, entry.currency, state.currencies, { hideDecimalsIfWhole: true })} + Allowances{' '}
-                      {formatMoney(entry.allowances, entry.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                      Basic {formatDualMoney(entry.basicSalary, entry.currency, dashCurr, state.currencies)} + Allowances{' '}
+                      {formatDualMoney(entry.allowances, entry.currency, dashCurr, state.currencies)}
                     </p>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <p className="font-num text-sm sm:text-base font-bold text-emerald-700">
-                    +{formatMoney(entry.totalAmount, entry.currency, state.currencies)}
+                  <p className="font-num text-sm sm:text-base font-bold text-emerald-700 text-right">
+                    +{formatDualMoney(entry.totalAmount, entry.currency, dashCurr, state.currencies)}
                   </p>
                   <button
                     type="button"

@@ -20,9 +20,9 @@ import {
   FinanceState,
   PaymentMethod,
 } from '../types/finance';
-import { convertCurrency, formatMoney } from '../utils/currency';
+import { convertCurrency, formatDualMoney, formatMoney } from '../utils/currency';
 import { addMoney, percentOf, roundMoney, subMoney, sumMoney } from '../utils/decimal';
-import { getCurrentRateToAed } from '../utils/financeEngine';
+import { getCurrentRateToAed, getPendingRecurringExpensesForMonth } from '../utils/financeEngine';
 import { formatMonthLabel, getTodayDateString } from '../utils/loanMath';
 
 interface ExpensesViewProps {
@@ -31,6 +31,9 @@ interface ExpensesViewProps {
   onSaveExpense: (entry: Omit<ExpenseEntry, 'id' | 'createdAt'>, editingId?: string) => void;
   onSaveCreditCardPurchase: (tx: Omit<CreditCardTransaction, 'id' | 'createdAt'>) => void;
   onDeleteExpense: (entry: ExpenseEntry) => void;
+  onAddPendingRecurring?: (template: ExpenseEntry) => void;
+  onAddAllPendingRecurring?: (templates: ExpenseEntry[]) => void;
+  onStopRecurring?: (template: ExpenseEntry) => void;
   onAddCategory: (category: string) => void;
   onDeleteCategory: (category: string) => void;
   onSaveBudget: (budget: Omit<BudgetLimit, 'id'>) => void;
@@ -53,6 +56,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onSaveExpense,
   onSaveCreditCardPurchase,
   onDeleteExpense,
+  onAddPendingRecurring,
+  onAddAllPendingRecurring,
+  onStopRecurring,
   onAddCategory,
   onDeleteCategory,
   onSaveBudget,
@@ -156,6 +162,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const monthEmis = useMemo(
     () => state.emiPayments.filter((p) => p.billingMonth === activeMonth),
     [state.emiPayments, activeMonth]
+  );
+
+  const pendingRecurring = useMemo(
+    () => getPendingRecurringExpensesForMonth(state.expenses, activeMonth),
+    [state.expenses, activeMonth]
   );
 
   const filteredExpenses = useMemo(() => {
@@ -507,6 +518,71 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         </select>
       </div>
 
+      {/* Auto-Repeating Recurring Expenses from Earlier Months */}
+      {pendingRecurring.length > 0 && (
+        <section className="bg-emerald-50/50 border border-emerald-200 rounded-3xl overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-emerald-200/70 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[#0B1F3A] flex items-center gap-1.5">
+                <Repeat className="w-4 h-4 text-emerald-700" />
+                <span>Auto-Repeating for {monthLabel} ({pendingRecurring.length})</span>
+              </h2>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Carried over from your earlier recurring expenses. Tap Add when paid.
+              </p>
+            </div>
+            {onAddAllPendingRecurring && (
+              <button
+                type="button"
+                onClick={() => onAddAllPendingRecurring(pendingRecurring)}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap"
+              >
+                Add All ({pendingRecurring.length})
+              </button>
+            )}
+          </div>
+          <div className="divide-y divide-emerald-100 bg-white/80">
+            {pendingRecurring.map((item) => (
+              <div
+                key={item.id}
+                className="p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#0B1F3A] truncate">{item.description}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {item.date} · {item.category}
+                    {item.paymentMethod ? ` · ${item.paymentMethod}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                  <p className="font-num text-sm font-bold text-[#0B1F3A]">
+                    {formatDualMoney(item.amount, item.currency, dashCurr, state.currencies)}
+                  </p>
+                  {onAddPendingRecurring && (
+                    <button
+                      type="button"
+                      onClick={() => onAddPendingRecurring(item)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap"
+                    >
+                      Add
+                    </button>
+                  )}
+                  {onStopRecurring && (
+                    <button
+                      type="button"
+                      onClick={() => onStopRecurring(item)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold whitespace-nowrap"
+                    >
+                      Stop
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Expenses List */}
       <section className="bg-white border border-slate-200 rounded-3xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
@@ -544,8 +620,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <p className="font-num text-sm sm:text-base font-bold text-red-600">
-                    -{formatMoney(entry.amount, entry.currency, state.currencies)}
+                  <p className="font-num text-sm sm:text-base font-bold text-red-600 text-right">
+                    -{formatDualMoney(entry.amount, entry.currency, dashCurr, state.currencies)}
                   </p>
                   <button
                     type="button"
@@ -738,7 +814,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     onChange={(e) => setIsRecurring(e.target.checked)}
                     className="w-4 h-4 accent-emerald-600 rounded"
                   />
-                  <span>Recurring expense</span>
+                  <span>Repeat automatically every month</span>
                 </label>
 
                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#0B1F3A] cursor-pointer">
