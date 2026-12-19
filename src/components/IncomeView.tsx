@@ -4,7 +4,12 @@ import { CurrencyCode, FinanceState, IncomeEntry, IncomeType, UpcomingSalary } f
 import { convertCurrency, formatMoney } from '../utils/currency';
 import { addMoney, roundMoney, sumMoney } from '../utils/decimal';
 import { getCurrentRateToAed } from '../utils/financeEngine';
-import { formatMonthLabel } from '../utils/loanMath';
+import {
+  addMonthsToMonthKey,
+  formatMonthLabel,
+  getBudgetMonthForSalaryDate,
+  getDueDateForMonth,
+} from '../utils/loanMath';
 
 interface IncomeViewProps {
   state: FinanceState;
@@ -65,21 +70,40 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openModalSignal]);
 
+  const allocateNext = state.profile.allocateSalaryToNextMonth !== false;
+  const payDayNum = Math.min(31, Math.max(1, state.profile.salaryPayDay || 26));
+
   const openAddModal = (initialType: IncomeType) => {
     setEditingEntry(null);
     setType(initialType);
     setCategory(initialType === 'salary' ? 'Monthly Salary' : 'Overtime');
     setTitle(initialType === 'salary' ? 'Monthly Salary' : '');
-    setMonthKey(activeMonth);
-    const payDay = String(state.profile.salaryPayDay || 1).padStart(2, '0');
-    setReceivedDate(`${activeMonth}-${payDay}`);
-    setCurrency(state.dashboardCurrency);
-    setAccountId(
-      state.accounts.find((a) => a.currency === state.dashboardCurrency)?.id ||
-        state.accounts[0]?.id ||
-        ''
-    );
-    setBasicSalary('');
+    const defaultSalaryCurr = state.profile.salaryCurrency || state.dashboardCurrency;
+    setCurrency(initialType === 'salary' ? defaultSalaryCurr : state.dashboardCurrency);
+
+    const targetCurr = initialType === 'salary' ? defaultSalaryCurr : state.dashboardCurrency;
+    const defaultAccId =
+      (initialType === 'salary' && state.profile.salaryAccountId) ||
+      state.accounts.find((a) => a.currency === targetCurr)?.id ||
+      state.accounts[0]?.id ||
+      '';
+    setAccountId(defaultAccId);
+
+    if (initialType === 'salary') {
+      const defaultPayDate = allocateNext
+        ? getDueDateForMonth(addMonthsToMonthKey(activeMonth, -1), payDayNum)
+        : getDueDateForMonth(activeMonth, payDayNum);
+      setReceivedDate(defaultPayDate);
+      setMonthKey(getBudgetMonthForSalaryDate(defaultPayDate, allocateNext, payDayNum));
+      const profSal = Number(state.profile.expectedMonthlySalary) || 0;
+      setBasicSalary(profSal > 0 ? String(profSal) : '');
+    } else {
+      const today = new Date().toISOString().slice(0, 10);
+      const d = today.startsWith(activeMonth) ? today : `${activeMonth}-01`;
+      setReceivedDate(d);
+      setMonthKey(activeMonth);
+      setBasicSalary('');
+    }
     setAllowances('');
     setAdditionalAmount('');
     setIsRecurring(initialType === 'salary');
@@ -200,12 +224,23 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
   const openAddUpcomingModal = () => {
     setEditingUpcoming(null);
     setUpTitle('Monthly Salary');
-    const payDay = String(state.profile.salaryPayDay || 1).padStart(2, '0');
-    setUpDate(`${activeMonth}-${payDay}`);
-    setUpAmount('');
-    setUpCurrency(state.dashboardCurrency);
+    const today = new Date().toISOString().slice(0, 10);
+    const baseMonth = allocateNext
+      ? today.slice(0, 7)
+      : activeMonth;
+    const candidate = getDueDateForMonth(baseMonth, payDayNum);
+    const nextExpected =
+      candidate >= today
+        ? candidate
+        : getDueDateForMonth(addMonthsToMonthKey(baseMonth, 1), payDayNum);
+    setUpDate(nextExpected);
+    const profSal = Number(state.profile.expectedMonthlySalary) || 0;
+    setUpAmount(profSal > 0 ? String(profSal) : '');
+    const defaultSalaryCurr = state.profile.salaryCurrency || state.dashboardCurrency;
+    setUpCurrency(defaultSalaryCurr);
     setUpAccountId(
-      state.accounts.find((a) => a.currency === state.dashboardCurrency)?.id ||
+      state.profile.salaryAccountId ||
+        state.accounts.find((a) => a.currency === defaultSalaryCurr)?.id ||
         state.accounts[0]?.id ||
         ''
     );
@@ -228,10 +263,11 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
     e.preventDefault();
     const amt = Math.max(0, roundMoney(parseFloat(upAmount) || 0));
     if (amt <= 0 || !upDate) return;
+    const assignedBudgetMonth = getBudgetMonthForSalaryDate(upDate, allocateNext, payDayNum);
     onSaveUpcomingSalary(
       {
         title: upTitle.trim() || 'Monthly Salary',
-        monthKey: upDate.slice(0, 7),
+        monthKey: assignedBudgetMonth,
         expectedDate: upDate,
         amount: amt,
         currency: upCurrency,
@@ -602,8 +638,15 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                     type="date"
                     value={receivedDate}
                     onChange={(e) => {
-                      setReceivedDate(e.target.value);
-                      if (e.target.value.length >= 7) setMonthKey(e.target.value.slice(0, 7));
+                      const val = e.target.value;
+                      setReceivedDate(val);
+                      if (val.length >= 10) {
+                        setMonthKey(
+                          type === 'salary'
+                            ? getBudgetMonthForSalaryDate(val, allocateNext, payDayNum)
+                            : val.slice(0, 7)
+                        );
+                      }
                     }}
                     required
                     className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-slate-200 text-sm text-[#0B1F3A]"
@@ -624,6 +667,33 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                   </select>
                 </div>
               </div>
+
+              {type === 'salary' && (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-emerald-900">Assigned Budget Month</span>
+                    <input
+                      type="month"
+                      value={monthKey}
+                      onChange={(e) => {
+                        if (e.target.value) setMonthKey(e.target.value);
+                      }}
+                      className="px-2 py-1 rounded-lg border border-emerald-300 bg-white font-num text-xs font-bold text-emerald-800"
+                    />
+                  </div>
+                  <p className="text-[11px] text-emerald-800">
+                    {allocateNext
+                      ? `Salary received on ${receivedDate} is assigned to your ${formatMonthLabel(monthKey)} budget.`
+                      : `Budget month set to ${formatMonthLabel(monthKey)}.`}
+                  </p>
+                  {!editingEntry &&
+                    state.incomes.some((i) => i.type === 'salary' && i.monthKey === monthKey) && (
+                      <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
+                        A salary is already recorded for {formatMonthLabel(monthKey)}. Check before saving to avoid counting salary twice.
+                      </p>
+                    )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
@@ -842,8 +912,17 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                 />
               </div>
 
-              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-800">
-                Status starts as <strong>Pending</strong>. This amount will NOT be added to your available cash balance until you mark it Received.
+              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-800 space-y-1">
+                <p>
+                  Status starts as <strong>Pending</strong>. This amount will NOT be added to your available cash balance until you mark it Received.
+                </p>
+                {upDate && (
+                  <p className="font-semibold text-[#0B1F3A]">
+                    Budget allocation: {upDate} →{' '}
+                    {formatMonthLabel(getBudgetMonthForSalaryDate(upDate, allocateNext, payDayNum))}{' '}
+                    budget
+                  </p>
+                )}
               </div>
 
               <div className="flex gap-2.5 pt-1">

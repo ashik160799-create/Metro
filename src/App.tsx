@@ -1433,6 +1433,7 @@ export default function App() {
             <TransactionsView
               state={state}
               transactions={snapshot.unifiedTransactions}
+              onNavigate={setActiveNav}
               onQuickAddIncome={() => {
                 setActiveNav('income');
                 setOpenIncomeModalSignal((s) => s + 1);
@@ -1467,6 +1468,7 @@ export default function App() {
                 setPayEmiDefaultMonth(state.selectedMonth);
                 setPayEmiLoan(loan);
               }}
+              onOpenEmiHistory={() => setActiveNav('emi-payments')}
             />
           )}
 
@@ -1486,6 +1488,7 @@ export default function App() {
                 setPayEmiLoan(loan);
               }}
               onDeleteEmiPayment={handleRequestDeleteEmiPayment}
+              onOpenLoans={() => setActiveNav('loans')}
             />
           )}
 
@@ -1661,6 +1664,22 @@ export default function App() {
               onLockNow={() => setIsLocked(true)}
               onDeleteAccount={handleDeleteCloudAccount}
               onSaveProfile={handleSaveProfile}
+              onAddCategory={(cat) => {
+                setState((prev) =>
+                  prev.expenseCategories.some((c) => c.toLowerCase() === cat.toLowerCase())
+                    ? prev
+                    : { ...prev, expenseCategories: [...prev.expenseCategories, cat] }
+                );
+                showToast(`Added category "${cat}".`);
+              }}
+              onDeleteCategory={(cat) => {
+                if (DEFAULT_EXPENSE_CATEGORIES.includes(cat)) return;
+                setState((prev) => ({
+                  ...prev,
+                  expenseCategories: prev.expenseCategories.filter((c) => c !== cat),
+                }));
+                showToast(`Removed category "${cat}".`);
+              }}
               onPreviewIntro={() => {
                 setIntroIsPreview(true);
                 setShowIntro(true);

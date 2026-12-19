@@ -199,19 +199,29 @@ export async function loadUserFinanceState(
       return { hasCloudData: false, hasPin: Boolean(prof.pinHash), state: null };
     }
 
-    let parsedNotif = {
+    let parsedNotifRaw: Record<string, unknown> = {};
+    try {
+      parsedNotifRaw = JSON.parse(prof.notificationPrefs || '{}');
+    } catch {
+      parsedNotifRaw = {};
+    }
+    const salaryCfg = (parsedNotifRaw._salaryConfig || {}) as {
+      expectedMonthlySalary?: number;
+      salaryCurrency?: string;
+      salaryAccountId?: string;
+      allocateSalaryToNextMonth?: boolean;
+    };
+    const { _salaryConfig: _ignoredSalaryCfg, ...notifOnly } = parsedNotifRaw;
+    void _ignoredSalaryCfg;
+    const parsedNotif = {
       upcomingEmi: true,
       overdueEmi: true,
       creditCardDue: true,
       budgetExceeded: true,
       salaryReceived: true,
       savingsProgress: true,
+      ...notifOnly,
     };
-    try {
-      parsedNotif = { ...parsedNotif, ...JSON.parse(prof.notificationPrefs || '{}') };
-    } catch {
-      // keep defaults
-    }
 
     const profileObj: UserProfile = {
       fullName: prof.fullName,
@@ -222,6 +232,13 @@ export async function loadUserFinanceState(
       monthlySavingsGoal: toNum(prof.monthlySavingsGoal, 1500),
       defaultExpenseCurrency: prof.defaultExpenseCurrency,
       showIntroOnStartup: prof.showIntroOnStartup,
+      expectedMonthlySalary: toNum(salaryCfg.expectedMonthlySalary, 0),
+      salaryCurrency: salaryCfg.salaryCurrency || prof.dashboardCurrency || 'AED',
+      salaryAccountId: salaryCfg.salaryAccountId || undefined,
+      allocateSalaryToNextMonth:
+        typeof salaryCfg.allocateSalaryToNextMonth === 'boolean'
+          ? salaryCfg.allocateSalaryToNextMonth
+          : true,
       notificationPrefs: parsedNotif,
     };
 
@@ -507,7 +524,18 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
           salaryPayDay: Math.min(31, Math.max(1, Number(state.profile.salaryPayDay) || 1)),
           monthlySavingsGoal: toDec(state.profile.monthlySavingsGoal),
           showIntroOnStartup: Boolean(state.profile.showIntroOnStartup),
-          notificationPrefs: JSON.stringify(state.profile.notificationPrefs || {}),
+          notificationPrefs: JSON.stringify({
+            ...(state.profile.notificationPrefs || {}),
+            _salaryConfig: {
+              expectedMonthlySalary: toNum(state.profile.expectedMonthlySalary, 0),
+              salaryCurrency: state.profile.salaryCurrency || state.dashboardCurrency || 'AED',
+              salaryAccountId: state.profile.salaryAccountId || undefined,
+              allocateSalaryToNextMonth:
+                typeof state.profile.allocateSalaryToNextMonth === 'boolean'
+                  ? state.profile.allocateSalaryToNextMonth
+                  : true,
+            },
+          }),
           updatedAt: new Date(),
         })
         .where(eq(profiles.id, userId));

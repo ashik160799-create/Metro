@@ -10,17 +10,21 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
+  Tag,
   Trash2,
   Upload,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
+import { DEFAULT_EXPENSE_CATEGORIES } from '../data/seedData';
 import { CurrencyCode, FinanceState, NotificationPrefs, UserProfile } from '../types/finance';
 import { formatMoney } from '../utils/currency';
 import { downloadJsonBackup, exportToExcel, exportToPdf } from '../utils/exportTools';
+import { formatMonthLabel, getBudgetMonthForSalaryDate } from '../utils/loanMath';
 import { PWAInstallButton } from './SecurityAndPwa';
 
 interface ProfileViewProps {
@@ -36,6 +40,8 @@ interface ProfileViewProps {
   onLockNow: () => void;
   onDeleteAccount: () => void;
   onSaveProfile: (profile: UserProfile, dashboardCurrency: CurrencyCode) => void;
+  onAddCategory?: (category: string) => void;
+  onDeleteCategory?: (category: string) => void;
   onPreviewIntro: () => void;
   onRestoreBackup: (jsonText: string) => void;
   onRequestResetSample: () => void;
@@ -76,6 +82,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onLockNow,
   onDeleteAccount,
   onSaveProfile,
+  onAddCategory,
+  onDeleteCategory,
   onPreviewIntro,
   onRestoreBackup,
   onRequestResetSample,
@@ -89,7 +97,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [defaultExpenseCurrency, setDefaultExpenseCurrency] = useState<CurrencyCode>(
     state.profile.defaultExpenseCurrency || state.dashboardCurrency
   );
-  const [salaryPayDay, setSalaryPayDay] = useState(String(state.profile.salaryPayDay || 1));
+  const [salaryPayDay, setSalaryPayDay] = useState(String(state.profile.salaryPayDay || 26));
+  const [expectedMonthlySalary, setExpectedMonthlySalary] = useState(
+    String(state.profile.expectedMonthlySalary || '')
+  );
+  const [salaryCurrency, setSalaryCurrency] = useState<CurrencyCode>(
+    state.profile.salaryCurrency || state.dashboardCurrency
+  );
+  const [salaryAccountId, setSalaryAccountId] = useState(state.profile.salaryAccountId || '');
+  const [allocateSalaryToNextMonth, setAllocateSalaryToNextMonth] = useState(
+    state.profile.allocateSalaryToNextMonth !== false
+  );
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [monthlySavingsGoal, setMonthlySavingsGoal] = useState(
     String(state.profile.monthlySavingsGoal || 0)
   );
@@ -110,7 +129,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setAvatarColor(state.profile.avatarColor);
     setDashboardCurrency(state.dashboardCurrency);
     setDefaultExpenseCurrency(state.profile.defaultExpenseCurrency || state.dashboardCurrency);
-    setSalaryPayDay(String(state.profile.salaryPayDay || 1));
+    setSalaryPayDay(String(state.profile.salaryPayDay || 26));
+    setExpectedMonthlySalary(
+      state.profile.expectedMonthlySalary ? String(state.profile.expectedMonthlySalary) : ''
+    );
+    setSalaryCurrency(state.profile.salaryCurrency || state.dashboardCurrency);
+    setSalaryAccountId(state.profile.salaryAccountId || '');
+    setAllocateSalaryToNextMonth(state.profile.allocateSalaryToNextMonth !== false);
     setMonthlySavingsGoal(String(state.profile.monthlySavingsGoal || 0));
     setShowIntroOnStartup(state.profile.showIntroOnStartup);
     setNotifPrefs(state.profile.notificationPrefs);
@@ -118,8 +143,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const payDayNum = Math.min(31, Math.max(1, parseInt(salaryPayDay, 10) || 1));
+    const payDayNum = Math.min(31, Math.max(1, parseInt(salaryPayDay, 10) || 26));
     const goalNum = Math.max(0, parseFloat(monthlySavingsGoal) || 0);
+    const expectedSalNum = Math.max(0, parseFloat(expectedMonthlySalary) || 0);
 
     onSaveProfile(
       {
@@ -131,6 +157,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         monthlySavingsGoal: goalNum,
         defaultExpenseCurrency,
         showIntroOnStartup,
+        expectedMonthlySalary: expectedSalNum,
+        salaryCurrency,
+        salaryAccountId: salaryAccountId || undefined,
+        allocateSalaryToNextMonth,
         notificationPrefs: notifPrefs,
       },
       dashboardCurrency
@@ -238,7 +268,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
-                  Usual Salary Day (1–31)
+                  Salary Payment Day (1–31)
                 </label>
                 <input
                   type="number"
@@ -249,6 +279,91 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm"
                 />
               </div>
+            </div>
+
+            {/* Automatic Monthly Salary Settings */}
+            <div className="rounded-2xl bg-emerald-50/60 border border-emerald-200 p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#0B1F3A]">Monthly Salary Settings</h3>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Powers expected salary, automatic budget allocation, and 3-month forecasts.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                    Monthly Salary
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={expectedMonthlySalary}
+                    onChange={(e) => setExpectedMonthlySalary(e.target.value)}
+                    placeholder="e.g. 5500"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-emerald-200 bg-white font-num text-sm font-bold text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                    Salary Currency
+                  </label>
+                  <select
+                    value={salaryCurrency}
+                    onChange={(e) => setSalaryCurrency(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-emerald-200 bg-white text-sm font-semibold"
+                  >
+                    {state.currencies.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                    Salary Bank Account
+                  </label>
+                  <select
+                    value={salaryAccountId}
+                    onChange={(e) => setSalaryAccountId(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-2xl border border-emerald-200 bg-white text-xs sm:text-sm font-semibold"
+                  >
+                    <option value="">Auto-select</option>
+                    {state.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.bankName} · {a.nickname}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allocateSalaryToNextMonth}
+                  onChange={(e) => setAllocateSalaryToNextMonth(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded mt-0.5 shrink-0"
+                />
+                <span className="text-xs text-[#0B1F3A]">
+                  <strong className="block">Automatically assign received salary to next month&apos;s budget</strong>
+                  <span className="text-[11px] text-slate-600">
+                    Example: Salary received on{' '}
+                    {`2026-12-${String(Math.min(31, Math.max(1, parseInt(salaryPayDay, 10) || 26))).padStart(2, '0')}`}{' '}
+                    →{' '}
+                    <strong>
+                      {formatMonthLabel(
+                        getBudgetMonthForSalaryDate(
+                          `2026-12-${String(Math.min(31, Math.max(1, parseInt(salaryPayDay, 10) || 26))).padStart(2, '0')}`,
+                          allocateSalaryToNextMonth,
+                          parseInt(salaryPayDay, 10) || 26
+                        )
+                      )}{' '}
+                      budget
+                    </strong>
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -362,6 +477,70 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
             </div>
           </section>
+
+          {/* Expense Categories Manager */}
+          {onAddCategory && (
+            <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 space-y-3">
+              <div className="flex items-center gap-2">
+                <Tag className="w-4 h-4 text-emerald-700" />
+                <h2 className="text-base font-bold text-[#0B1F3A]">Expense Categories</h2>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {state.expenseCategories.map((cat) => {
+                  const isDefault = DEFAULT_EXPENSE_CATEGORIES.includes(cat);
+                  return (
+                    <span
+                      key={cat}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-[#0B1F3A]"
+                    >
+                      <span>{cat}</span>
+                      {!isDefault && onDeleteCategory && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteCategory(cat)}
+                          aria-label={`Remove ${cat}`}
+                          className="text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+              <div className="flex gap-2 pt-1">
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const trimmed = newCategoryName.trim();
+                      if (!trimmed) return;
+                      onAddCategory(trimmed);
+                      setNewCategoryName('');
+                    }
+                  }}
+                  placeholder="Add custom category..."
+                  className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = newCategoryName.trim();
+                    if (!trimmed) return;
+                    onAddCategory(trimmed);
+                    setNewCategoryName('');
+                  }}
+                  className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add</span>
+                </button>
+              </div>
+            </section>
+          )}
         </form>
 
         {/* Right Column: Cloud Sync, PIN Security, PWA Install, Backups */}

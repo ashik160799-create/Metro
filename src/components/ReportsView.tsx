@@ -1,5 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -105,13 +107,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const income = sumMoney(
       txs.filter((t) => t.txType === 'income').map((t) => t.convertedAmount)
     );
-    const expensesOnly = sumMoney(
-      txs
-        .filter((t) => t.txType === 'expense' || t.txType === 'credit_card_purchase')
-        .map((t) => t.convertedAmount)
-    );
     const emiPaid = sumMoney(
       txs.filter((t) => t.txType === 'loan_payment').map((t) => t.convertedAmount)
+    );
+    const monthsWithEmi = new Set(
+      txs.filter((t) => t.txType === 'loan_payment').map((t) => t.monthKey)
+    );
+    const expensesOnly = sumMoney(
+      txs
+        .filter(
+          (t) =>
+            (t.txType === 'expense' &&
+              (!monthsWithEmi.has(t.monthKey) || t.category.toLowerCase() !== 'loan emi')) ||
+            t.txType === 'credit_card_purchase'
+        )
+        .map((t) => t.convertedAmount)
     );
     const totalExpenses = addMoney(expensesOnly, emiPaid);
     const savingsAdded = sumMoney(
@@ -123,7 +133,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     txs
       .filter(
         (t) =>
-          t.txType === 'expense' ||
+          (t.txType === 'expense' &&
+            (!monthsWithEmi.has(t.monthKey) || t.category.toLowerCase() !== 'loan emi')) ||
           t.txType === 'credit_card_purchase' ||
           t.txType === 'loan_payment'
       )
@@ -137,29 +148,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return { income, totalExpenses, emiPaid, savingsAdded, netCashFlow, categories };
   }, [snapshot.unifiedTransactions, range]);
 
-  // 12-month chart for selectedYear
-  const annualChart = useMemo(() => {
-    return Array.from({ length: 12 }, (_, idx) => {
-      const mKey = `${selectedYear}-${String(idx + 1).padStart(2, '0')}`;
-      const inc = sumMoney(
-        snapshot.unifiedTransactions
-          .filter((t) => t.monthKey === mKey && t.txType === 'income')
-          .map((t) => t.convertedAmount)
-      );
-      const exp = sumMoney(
-        snapshot.unifiedTransactions
-          .filter(
-            (t) =>
-              t.monthKey === mKey &&
-              (t.txType === 'expense' ||
-                t.txType === 'credit_card_purchase' ||
-                t.txType === 'loan_payment')
-          )
-          .map((t) => t.convertedAmount)
-      );
-      return { label: MONTH_NAMES[idx], income: inc, expenses: exp };
-    });
-  }, [snapshot.unifiedTransactions, selectedYear]);
+  // 12-month chart for selectedYear from central single-source-of-truth engine
+  const annualChart = useMemo(
+    () =>
+      snapshot.selectedYearSeries.map((s, idx) => ({
+        label: MONTH_NAMES[idx] || s.label,
+        income: s.income,
+        expenses: s.expenses,
+      })),
+    [snapshot.selectedYearSeries]
+  );
 
   const handleShareReport = async () => {
     const summaryText = [
@@ -437,6 +435,202 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           )}
         </section>
       </div>
+
+      {/* Salary vs EMI & Net Worth History */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1F3A]">Salary vs EMI</h2>
+              <p className="text-xs text-slate-500">Last 6 months in {dashCurr}</p>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-slate-600">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600" />
+                Salary
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#0B1F3A]" />
+                EMI
+              </span>
+            </div>
+          </div>
+          <div className="w-full min-w-0">
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={snapshot.sixMonthSeries} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#334155' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748B' }} width={52} />
+                <Tooltip
+                  formatter={(v) =>
+                    formatMoney(Number(v) || 0, dashCurr, state.currencies, { hideDecimalsIfWhole: true })
+                  }
+                  contentStyle={{ borderRadius: '14px', border: '1px solid #E2E8F0', fontSize: '12px' }}
+                />
+                <Bar dataKey="salary" name="Salary" fill="#059669" radius={[5, 5, 0, 0]} />
+                <Bar dataKey="emiPaid" name="EMI Paid" fill="#0B1F3A" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div>
+            <h2 className="text-base font-bold text-[#0B1F3A]">Net Worth History</h2>
+            <p className="text-xs text-slate-500">6-month trend derived from saved cash flows</p>
+          </div>
+          <div className="w-full min-w-0">
+            <ResponsiveContainer width="100%" height={220}>
+              <AreaChart data={snapshot.netWorthHistory} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#334155' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748B' }} width={56} />
+                <Tooltip
+                  formatter={(v) =>
+                    formatMoney(Number(v) || 0, dashCurr, state.currencies, { hideDecimalsIfWhole: true })
+                  }
+                  contentStyle={{ borderRadius: '14px', border: '1px solid #E2E8F0', fontSize: '12px' }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="netWorth"
+                  name="Net Worth"
+                  stroke="#059669"
+                  strokeWidth={2.5}
+                  fill="#D1FAE5"
+                  fillOpacity={0.65}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      </div>
+
+      {/* Loan Repayment Progress & Savings Progress */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div>
+            <h2 className="text-base font-bold text-[#0B1F3A]">Loan Repayment Progress</h2>
+            <p className="text-xs text-slate-500">Principal paid vs remaining across your loans</p>
+          </div>
+          {snapshot.computedLoans.length === 0 ? (
+            <p className="py-8 text-center text-xs text-slate-500">No loans tracked yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {snapshot.computedLoans.map((loan) => (
+                <div key={loan.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[#0B1F3A] truncate">{loan.name}</span>
+                    <span className="font-num font-bold text-emerald-700 shrink-0">
+                      {loan.progressPercent.toFixed(1)}% · {loan.emisRemaining} left
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 rounded-full"
+                      style={{ width: `${loan.progressPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-num">
+                    <span>
+                      Paid: {formatMoney(loan.totalPrincipalPaid, loan.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    </span>
+                    <span>
+                      Left: {formatMoney(loan.outstandingBalance, loan.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+          <div>
+            <h2 className="text-base font-bold text-[#0B1F3A]">Savings Progress</h2>
+            <p className="text-xs text-slate-500">Progress across your savings &amp; emergency funds</p>
+          </div>
+          {snapshot.computedSavings.length === 0 ? (
+            <p className="py-8 text-center text-xs text-slate-500">No savings goals created yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {snapshot.computedSavings.map((goal) => (
+                <div key={goal.id} className="p-3.5 rounded-2xl bg-emerald-50/40 border border-emerald-100 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[#0B1F3A] truncate">{goal.name}</span>
+                    <span className="font-num font-bold text-emerald-700 shrink-0">
+                      {goal.progressPercent.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-emerald-100 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 rounded-full"
+                      style={{ width: `${goal.progressPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-num">
+                    <span>
+                      Saved: {formatMoney(goal.currentSaved, goal.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    </span>
+                    <span>
+                      Target: {formatMoney(goal.targetAmount, goal.currency, state.currencies, { hideDecimalsIfWhole: true })}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Three-Month Financial Forecast */}
+      <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+        <div>
+          <h2 className="text-base font-bold text-[#0B1F3A]">Three-Month Financial Forecast</h2>
+          <p className="text-xs text-slate-500">
+            Projected salary, planned expenses, and scheduled EMIs in {dashCurr}
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {snapshot.monthlyForecast.map((f) => {
+            const isDeficit = f.expectedRemainingBalance < 0;
+            return (
+              <div
+                key={f.monthKey}
+                className={`rounded-2xl p-4 border space-y-2 text-xs ${
+                  isDeficit ? 'bg-red-50/40 border-red-200' : 'bg-slate-50 border-slate-200/80'
+                }`}
+              >
+                <p className="text-sm font-bold text-[#0B1F3A]">{f.label}</p>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Expected Salary</span>
+                  <span className="font-num font-bold text-emerald-700">
+                    {formatMoney(f.expectedSalary, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Planned Expenses</span>
+                  <span className="font-num font-semibold text-[#0B1F3A]">
+                    {formatMoney(f.plannedExpenses, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Upcoming EMI</span>
+                  <span className="font-num font-semibold text-[#0B1F3A]">
+                    {formatMoney(f.upcomingEmi, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1.5 border-t border-slate-200">
+                  <span className="font-bold text-[#0B1F3A]">Expected Remaining</span>
+                  <span className={`font-num font-extrabold ${isDeficit ? 'text-red-600' : 'text-emerald-700'}`}>
+                    {formatMoney(f.expectedRemainingBalance, dashCurr, state.currencies, { hideDecimalsIfWhole: true })}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Backup & Restore */}
       <section className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">

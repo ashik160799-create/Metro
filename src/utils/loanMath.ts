@@ -273,6 +273,34 @@ export function getMonthKeyFromDate(dateStr: string): string {
   return dateStr.slice(0, 7);
 }
 
+/**
+ * Cutoff day of month after which received salary is automatically allocated
+ * to the following month's budget (e.g., payDay 26 -> cutoff 21, so 21st-31st
+ * assigns to next month's budget).
+ */
+export function getSalaryAllocationCutoffDay(salaryPayDay = 26): number {
+  const safeDay = Math.min(31, Math.max(1, Math.round(salaryPayDay || 26)));
+  if (safeDay >= 20) return Math.max(15, safeDay - 5);
+  return safeDay;
+}
+
+/**
+ * Determine which budget month (YYYY-MM) a salary received on `dateStr` belongs to.
+ * Example: 2026-12-26 with allocateToNextMonth=true, payDay=26 -> 2027-01 (January 2027 budget).
+ */
+export function getBudgetMonthForSalaryDate(
+  dateStr: string,
+  allocateToNextMonth = true,
+  salaryPayDay = 26
+): string {
+  const baseMonth = getMonthKeyFromDate(dateStr);
+  if (!allocateToNextMonth) return baseMonth;
+  const day = parseInt((dateStr || '').slice(8, 10), 10);
+  if (!Number.isFinite(day) || day < 1) return baseMonth;
+  const cutoff = getSalaryAllocationCutoffDay(salaryPayDay);
+  return day >= cutoff ? addMonthsToMonthKey(baseMonth, 1) : baseMonth;
+}
+
 export function formatMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   if (!y || !m) return monthKey;

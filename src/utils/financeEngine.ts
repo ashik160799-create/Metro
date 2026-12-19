@@ -18,6 +18,7 @@ import {
   calculateNextEmiSplit,
   computeLoanState,
   formatShortMonthLabel,
+  getBudgetMonthForSalaryDate,
   getDueDateForMonth,
   getMonthKeyFromDate,
   getOverdueInstallmentsForLoan,
@@ -444,6 +445,53 @@ export interface ForecastMonth {
   expectedRemainingBalance: number;
 }
 
+export interface ExpectedNextSalaryInfo {
+  amount: number;
+  currency: CurrencyCode;
+  expectedDate: string | null;
+  budgetMonth: string | null;
+  status: 'pending' | 'received' | 'unset';
+  source: 'scheduled' | 'profile' | 'none';
+  record: UpcomingSalary | null;
+}
+
+export interface MonthlyBudgetSnapshot {
+  monthKey: string;
+  allocatedSalary: number;
+  additionalIncome: number;
+  carryForward: number;
+  budgetAvailable: number; // allocatedSalary + carryForward
+  plannedExpenses: number; // active budgets + unbudgeted actual non-EMI spend (never deducted as actual)
+  plannedExpensesRemaining: number; // remaining unspent portion of plannedExpenses
+  budgetLimitTotal: number; // pure sum of set non-EMI budgets for this month
+  plannedEmi: number; // paid + upcoming EMI for this month (counted once)
+  upcomingEmi: number;
+  actualExpenses: number; // actual non-EMI + CC purchases + paid EMI
+  remainingBudget: number; // allocatedSalary + carryForward - plannedExpenses - plannedEmi
+  exceedsBudget: boolean;
+  budgetDeficit: number;
+  exceedsAvailableCash: boolean;
+  cashShortfall: number;
+  priorMonthBreakdown: { monthKey: string; carryAmount: number }[];
+}
+
+export interface MonthlySeriesPoint {
+  monthKey: string;
+  label: string;
+  income: number;
+  salary: number;
+  expenses: number; // actual non-EMI + CC purchases + paid EMI (never double-counted)
+  emiPaid: number;
+  savingsAdded: number;
+  netCashFlow: number;
+}
+
+export interface NetWorthHistoryPoint {
+  monthKey: string;
+  label: string;
+  netWorth: number;
+}
+
 export interface FinancialSnapshot {
   computedAccounts: BankAccountComputed[];
   computedLoans: LoanComputed[];
@@ -472,10 +520,17 @@ export interface FinancialSnapshot {
   nextEmiDueDate: string | null;
   nextEmiLoanName: string | null;
   totalRemainingInstallments: number;
+  // Automatic Budget & Carry Forward
+  monthlyBudget: MonthlyBudgetSnapshot;
+  expectedNextSalary: ExpectedNextSalaryInfo;
   // Salary vs Expenses vs EMI & Expected Salary
   salaryComparison: SalaryComparisonSnapshot;
   // 3-Month Forecast
   monthlyForecast: ForecastMonth[];
+  // Central historical series (single source of truth for Dashboard & Reports)
+  sixMonthSeries: MonthlySeriesPoint[];
+  selectedYearSeries: MonthlySeriesPoint[];
+  netWorthHistory: NetWorthHistoryPoint[];
   // All-time / position summary
   totalBankBalance: number;
   availableBalance: number;
@@ -801,8 +856,24 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
       roundMoney(convertCurrency(s.amount, s.currency, dashCurr, state.currencies))
     )
   );
+  const profileSalaryRaw = Math.max(0, Number(state.profile.expectedMonthlySalary) || 0);
+  const profileSalaryDash =
+    profileSalaryRaw > 0
+      ? roundMoney(
+          convertCurrency(
+            profileSalaryRaw,
+            state.profile.salaryCurrency || dashCurr,
+            dashCurr,
+            state.currencies
+          )
+        )
+      : 0;
   const expectedSalary =
-    monthUpcomingSalaries.length > 0 ? expectedSalaryFromRecords : monthlySalary;
+    monthUpcomingSalaries.length > 0
+      ? expectedSalaryFromRecords
+      : monthlySalary > 0
+      ? monthlySalary
+      : profileSalaryDash;
   const expectedSalaryStatus: 'pending' | 'received' | 'unset' =
     monthUpcomingSalaries.length > 0
       ? monthUpcomingSalaries.every((s) => s.status === 'received')
@@ -810,6 +881,8 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
         : 'pending'
       : monthlySalary > 0
       ? 'received'
+      : profileSalaryDash > 0
+      ? 'pending'
       : 'unset';
   const expectedSalaryDate = expectedSalaryRecord?.expectedDate ?? null;
 
@@ -941,6 +1014,9 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
         )
       );
       salarySource = 'scheduled';
+    } else if (profileSalaryDash > 0) {
+      fSalary = profileSalaryDash;
+      salarySource = 'scheduled';
     } else if (recurringSalaryEntries.length > 0) {
       const latestMk = recurringSalaryEntries[0].monthKey;
       fSalary = sumMoney(
@@ -1018,20 +1094,160 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     };
   });
 
+  // Central helper for any single month's deduplicated actual cash flow (prevents EMI double-counting everywhere)
+  const computeMonthActuals = (mk: string): MonthlySeriesPoint => {
+    const mInc = state.incomes.filter((i) => i.monthKey === mk);
+    const salary = sumMoney(
+      mInc
+        .filter((i) => i.type === 'salary')
+        .map((i) =>
+          convertWithHistoricalLock(i.totalAmount, i.currency, dashCurr, state.currencies, i.exchangeRateToBase)
+        )
+    );
+    const extra = sumMoney(
+      mInc
+        .filter((i) => i.type === 'additional')
+        .map((i) =>
+          convertWithHistoricalLock(i.totalAmount, i.currency, dashCurr, state.currencies, i.exchangeRateToBase)
+        )
+    );
+    const income = addMoney(salary, extra);
+    const emiPaid = sumMoney(
+      state.emiPayments
+        .filter((p) => p.billingMonth === mk)
+        .map((p) =>
+          convertWithHistoricalLock(p.totalAmount, p.currency, dashCurr, state.currencies, p.exchangeRateToBase)
+        )
+    );
+    const directExp = sumMoney(
+      state.expenses
+        .filter((e) => e.monthKey === mk && (emiPaid <= 0 || e.category.toLowerCase() !== 'loan emi'))
+        .map((e) =>
+          convertWithHistoricalLock(e.amount, e.currency, dashCurr, state.currencies, e.exchangeRateToBase)
+        )
+    );
+    const ccExp = sumMoney(
+      state.creditCardTransactions
+        .filter((t) => t.monthKey === mk && t.txType === 'purchase')
+        .map((t) =>
+          convertWithHistoricalLock(t.amount, t.currency, dashCurr, state.currencies, t.exchangeRateToBase)
+        )
+    );
+    const expenses = addMoney(addMoney(directExp, ccExp), emiPaid);
+    const savingsAdded = sumMoney(
+      state.savingsContributions
+        .filter((s) => s.monthKey === mk && s.txType === 'contribution')
+        .map((s) =>
+          convertWithHistoricalLock(s.amount, s.currency, dashCurr, state.currencies, s.exchangeRateToBase)
+        )
+    );
+    return {
+      monthKey: mk,
+      label: formatShortMonthLabel(mk).split(' ')[0] || mk,
+      income,
+      salary,
+      expenses,
+      emiPaid,
+      savingsAdded,
+      netCashFlow: subMoney(income, expenses),
+    };
+  };
+
+  // Automatic Carry Forward of unused positive budget from earlier allocated-salary months (up to 12 prior months)
+  const earlierSalaryMonths = Array.from(
+    new Set(state.incomes.filter((i) => i.type === 'salary' && i.monthKey < monthKey).map((i) => i.monthKey))
+  )
+    .sort()
+    .slice(-12);
+  let carryForward = 0;
+  const priorMonthBreakdown: { monthKey: string; carryAmount: number }[] = [];
+  for (const pm of earlierSalaryMonths) {
+    const pmStats = computeMonthActuals(pm);
+    const pmPool = addMoney(pmStats.salary, carryForward);
+    const unused = Math.max(0, subMoney(pmPool, pmStats.expenses));
+    priorMonthBreakdown.push({ monthKey: pm, carryAmount: unused });
+    carryForward = unused;
+  }
+
+  // Expected Next Salary (never added to actual cash balance!)
+  const pendingUpcomingSorted = [...(state.upcomingSalaries || [])]
+    .filter((s) => s.status === 'pending')
+    .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate));
+  const salaryPayDay = Math.min(31, Math.max(1, state.profile.salaryPayDay || 26));
+  const allocateNext = state.profile.allocateSalaryToNextMonth !== false;
+  const profileSalaryAmount = Math.max(0, Number(state.profile.expectedMonthlySalary) || 0);
+  const profileSalaryCurrency = state.profile.salaryCurrency || dashCurr;
+
+  let expectedNextSalary: ExpectedNextSalaryInfo;
+  if (pendingUpcomingSorted.length > 0) {
+    const next = pendingUpcomingSorted[0];
+    expectedNextSalary = {
+      amount: roundMoney(convertCurrency(next.amount, next.currency, dashCurr, state.currencies)),
+      currency: dashCurr,
+      expectedDate: next.expectedDate,
+      budgetMonth: next.monthKey,
+      status: 'pending',
+      source: 'scheduled',
+      record: next,
+    };
+  } else if (profileSalaryAmount > 0) {
+    const todayMonth = todayStr.slice(0, 7);
+    const thisMonthPayDate = getDueDateForMonth(todayMonth, salaryPayDay);
+    const nextDate =
+      thisMonthPayDate >= todayStr
+        ? thisMonthPayDate
+        : getDueDateForMonth(addMonthsToMonthKey(todayMonth, 1), salaryPayDay);
+    const targetBudgetMonth = getBudgetMonthForSalaryDate(nextDate, allocateNext, salaryPayDay);
+    expectedNextSalary = {
+      amount: roundMoney(convertCurrency(profileSalaryAmount, profileSalaryCurrency, dashCurr, state.currencies)),
+      currency: dashCurr,
+      expectedDate: nextDate,
+      budgetMonth: targetBudgetMonth,
+      status: 'pending',
+      source: 'profile',
+      record: null,
+    };
+  } else if (expectedSalaryRecord) {
+    expectedNextSalary = {
+      amount: roundMoney(
+        convertCurrency(expectedSalaryRecord.amount, expectedSalaryRecord.currency, dashCurr, state.currencies)
+      ),
+      currency: dashCurr,
+      expectedDate: expectedSalaryRecord.expectedDate,
+      budgetMonth: expectedSalaryRecord.monthKey,
+      status: expectedSalaryRecord.status,
+      source: 'scheduled',
+      record: expectedSalaryRecord,
+    };
+  } else {
+    expectedNextSalary = {
+      amount: 0,
+      currency: dashCurr,
+      expectedDate: null,
+      budgetMonth: null,
+      status: 'unset',
+      source: 'none',
+      record: null,
+    };
+  }
+
   // Position Totals: Bank Accounts, Savings, Investments, Loans, Credit Cards, Net Worth
   const totalBankBalance = sumMoney(computedAccounts.map((a) => a.convertedBalance));
   // If user has bank accounts, Available Balance is total cash/bank balance; otherwise cumulative net cash flow
   let availableBalance = totalBankBalance;
   if (computedAccounts.length === 0) {
+    const monthsWithEmi = new Set(state.emiPayments.map((p) => p.billingMonth));
     const allInc = sumMoney(
       state.incomes.map((i) =>
         convertWithHistoricalLock(i.totalAmount, i.currency, dashCurr, state.currencies, i.exchangeRateToBase)
       )
     );
     const allExp = sumMoney(
-      state.expenses.map((e) =>
-        convertWithHistoricalLock(e.amount, e.currency, dashCurr, state.currencies, e.exchangeRateToBase)
-      )
+      state.expenses
+        .filter((e) => !monthsWithEmi.has(e.monthKey) || e.category.toLowerCase() !== 'loan emi')
+        .map((e) =>
+          convertWithHistoricalLock(e.amount, e.currency, dashCurr, state.currencies, e.exchangeRateToBase)
+        )
     );
     const allEmi = sumMoney(
       state.emiPayments.map((p) =>
@@ -1040,6 +1256,57 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     );
     availableBalance = subMoney(subMoney(allInc, allExp), allEmi);
   }
+
+  // Automatic Monthly Budget Snapshot using exact required formula:
+  // Remaining Budget = Allocated Salary + Carry Forward - Planned Expenses - Planned EMI
+  const budgetLimitTotal = sumMoney(
+    monthBudgetsNonEmi.map((b) =>
+      roundMoney(convertCurrency(b.limitAmount, b.currency, dashCurr, state.currencies))
+    )
+  );
+  const plannedExpensesRemaining = Math.max(0, subMoney(plannedExpenses, totalMonthlyExpenses));
+  const budgetAvailable = addMoney(monthlySalary, carryForward);
+  const remainingBudget = subMoney(
+    subMoney(budgetAvailable, plannedExpenses),
+    totalMonthEmiCommitment
+  );
+  const exceedsBudget = remainingBudget < 0;
+  const budgetDeficit = exceedsBudget ? Math.abs(remainingBudget) : 0;
+  const unpaidCommitmentNow = addMoney(plannedExpensesRemaining, upcomingEmiThisMonth);
+  const exceedsAvailableCash =
+    unpaidCommitmentNow > 0 && unpaidCommitmentNow > Math.max(0, availableBalance);
+  const cashShortfall = exceedsAvailableCash
+    ? subMoney(unpaidCommitmentNow, Math.max(0, availableBalance))
+    : 0;
+
+  const monthlyBudget: MonthlyBudgetSnapshot = {
+    monthKey,
+    allocatedSalary: monthlySalary,
+    additionalIncome,
+    carryForward,
+    budgetAvailable,
+    plannedExpenses,
+    plannedExpensesRemaining,
+    budgetLimitTotal,
+    plannedEmi: totalMonthEmiCommitment,
+    upcomingEmi: upcomingEmiThisMonth,
+    actualExpenses: totalMonthExpenses,
+    remainingBudget,
+    exceedsBudget,
+    budgetDeficit,
+    exceedsAvailableCash,
+    cashShortfall,
+    priorMonthBreakdown,
+  };
+
+  // Deduplicated Central Historical Series (for Dashboard & Reports)
+  const sixMonthSeries = [-5, -4, -3, -2, -1, 0].map((offset) =>
+    computeMonthActuals(addMonthsToMonthKey(monthKey, offset))
+  );
+  const selectedYear = monthKey.slice(0, 4) || '2026';
+  const selectedYearSeries = Array.from({ length: 12 }, (_, idx) =>
+    computeMonthActuals(`${selectedYear}-${String(idx + 1).padStart(2, '0')}`)
+  );
 
   const totalSavingsBalance = sumMoney(
     computedSavings.map((s) =>
@@ -1084,6 +1351,23 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
   );
   const totalLiabilities = addMoney(totalLoanOutstanding, totalCreditCardOutstanding);
   const netWorth = subMoney(totalAssets, totalLiabilities);
+
+  // Net Worth History (6-month trajectory derived backwards from current live netWorth using actual monthly cash flows)
+  const netWorthHistory: NetWorthHistoryPoint[] = (() => {
+    const pts: NetWorthHistoryPoint[] = new Array(sixMonthSeries.length);
+    let cursorNw = netWorth;
+    for (let i = sixMonthSeries.length - 1; i >= 0; i--) {
+      const s = sixMonthSeries[i];
+      pts[i] = {
+        monthKey: s.monthKey,
+        label: s.label,
+        netWorth: roundMoney(cursorNw),
+      };
+      // Subtract this month's net cash flow to estimate prior month-end net worth
+      cursorNw = subMoney(cursorNw, s.netCashFlow);
+    }
+    return pts;
+  })();
 
   // Notifications & Alerts
   const alerts: AppAlert[] = [];
@@ -1178,6 +1462,25 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     });
   }
 
+  // Planned budget warning vs available money
+  if (prefs.budgetExceeded && monthlyBudget.exceedsBudget) {
+    alerts.push({
+      id: `monthly-budget-exceeded-${monthKey}`,
+      type: 'budget_exceeded',
+      severity: 'danger',
+      title: `Planned Budget Exceeds Available Salary`,
+      detail: `Deficit of ${dashCurr} ${monthlyBudget.budgetDeficit.toLocaleString()} for ${monthKey}`,
+    });
+  } else if (prefs.budgetExceeded && monthlyBudget.exceedsAvailableCash) {
+    alerts.push({
+      id: `cash-shortfall-${monthKey}`,
+      type: 'budget_exceeded',
+      severity: 'warning',
+      title: `Upcoming Payments Exceed Cash Balance`,
+      detail: `Short by ${dashCurr} ${monthlyBudget.cashShortfall.toLocaleString()} based on current cash`,
+    });
+  }
+
   return {
     computedAccounts,
     computedLoans,
@@ -1204,8 +1507,13 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     nextEmiDueDate,
     nextEmiLoanName,
     totalRemainingInstallments,
+    monthlyBudget,
+    expectedNextSalary,
     salaryComparison,
     monthlyForecast,
+    sixMonthSeries,
+    selectedYearSeries,
+    netWorthHistory,
     totalBankBalance,
     availableBalance,
     totalSavingsBalance,

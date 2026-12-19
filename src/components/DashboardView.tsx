@@ -29,8 +29,8 @@ import {
   YAxis,
 } from 'recharts';
 import { EmiStatus, FinanceState, LoanComputed, NavSection, UpcomingSalary } from '../types/finance';
-import { convertCurrency, formatMoney } from '../utils/currency';
-import { addMoney, percentOf, roundMoney, sumMoney } from '../utils/decimal';
+import { formatMoney } from '../utils/currency';
+import { addMoney, percentOf } from '../utils/decimal';
 import { FinancialSnapshot } from '../utils/financeEngine';
 import { formatMonthLabel, formatShortMonthLabel } from '../utils/loanMath';
 
@@ -55,12 +55,6 @@ const EMI_STATUS_STYLE: Record<EmiStatus, string> = {
 };
 
 const CHART_COLORS = ['#059669', '#0B1F3A', '#DC2626', '#0D9488', '#334155', '#64748B', '#10B981', '#475569'];
-
-function shiftMonthKey(monthKey: string, offset: number): string {
-  const [y, m] = monthKey.split('-').map(Number);
-  const d = new Date(y || 2026, (m || 1) - 1 + offset, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   state,
@@ -138,37 +132,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [snapshot.computedCards]
   );
 
-  // 6-Month Income vs Expense chart data
-  const sixMonthData = useMemo(() => {
-    const keys = [-5, -4, -3, -2, -1, 0].map((offset) => shiftMonthKey(monthKey, offset));
-    return keys.map((mk) => {
-      const inc = sumMoney(
-        state.incomes
-          .filter((i) => i.monthKey === mk)
-          .map((i) => roundMoney(convertCurrency(i.totalAmount, i.currency, dashCurr, state.currencies)))
-      );
-      const exp = sumMoney(
-        state.expenses
-          .filter((e) => e.monthKey === mk)
-          .map((e) => roundMoney(convertCurrency(e.amount, e.currency, dashCurr, state.currencies)))
-      );
-      const ccExp = sumMoney(
-        state.creditCardTransactions
-          .filter((t) => t.monthKey === mk && t.txType === 'purchase')
-          .map((t) => roundMoney(convertCurrency(t.amount, t.currency, dashCurr, state.currencies)))
-      );
-      const emi = sumMoney(
-        state.emiPayments
-          .filter((p) => p.billingMonth === mk)
-          .map((p) => roundMoney(convertCurrency(p.totalAmount, p.currency, dashCurr, state.currencies)))
-      );
-      return {
-        label: formatMonthLabel(mk).split(' ')[0],
-        income: inc,
-        expenses: addMoney(addMoney(exp, ccExp), emi),
-      };
-    });
-  }, [monthKey, state.incomes, state.expenses, state.creditCardTransactions, state.emiPayments, dashCurr, state.currencies]);
+  // 6-Month Income vs Expense chart data from central single-source-of-truth engine
+  const sixMonthData = snapshot.sixMonthSeries;
+  const mb = snapshot.monthlyBudget;
+  const nextSal = snapshot.expectedNextSalary;
 
   const recentTransactions = snapshot.unifiedTransactions.slice(0, 6);
 
@@ -446,27 +413,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </button>
       </section>
 
-      {/* Financial Overview: Loan & Salary Snapshot */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" aria-label="Loan and salary overview">
+      {/* Financial Overview: Budget, EMI & Next Salary */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" aria-label="Monthly budget and salary overview">
         <button
           type="button"
-          onClick={() => onNavigate('emi-payments')}
+          onClick={() => onNavigate('expenses')}
           className="bg-white border border-slate-200 hover:border-emerald-300 rounded-3xl p-4 text-left transition-colors"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">Total EMI Paid</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="text-xs font-semibold text-slate-600">Current Month Budget</span>
+            <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
           </div>
-          <p className="font-num text-lg sm:text-xl font-bold text-emerald-700 mt-1.5 truncate">
-            {formatMoney(snapshot.totalEmiPaidAllTime, dashCurr, state.currencies, {
+          <p className="font-num text-lg sm:text-xl font-bold text-[#0B1F3A] mt-1.5 truncate">
+            {formatMoney(mb.budgetAvailable, dashCurr, state.currencies, {
               hideDecimalsIfWhole: true,
             })}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            {formatMoney(snapshot.totalMonthEmiPaid, dashCurr, state.currencies, {
-              hideDecimalsIfWhole: true,
-            })}{' '}
-            in {shortMonth}
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {mb.carryForward > 0
+              ? `Incl. ${formatMoney(mb.carryForward, dashCurr, state.currencies, {
+                  hideDecimalsIfWhole: true,
+                })} carry fwd`
+              : `${shortMonth} allocated salary`}
           </p>
         </button>
 
@@ -508,19 +476,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="bg-white border border-slate-200 rounded-3xl p-4 text-left flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Expected Salary</span>
+              <span className="text-xs font-semibold text-slate-600">Expected Next Salary</span>
               <Clock
                 className={`w-4 h-4 shrink-0 ${
-                  salaryComp.expectedSalaryStatus === 'received'
+                  nextSal.status === 'received'
                     ? 'text-emerald-600'
-                    : salaryComp.expectedSalaryStatus === 'pending'
+                    : nextSal.status === 'pending'
                     ? 'text-amber-600'
                     : 'text-slate-400'
                 }`}
               />
             </div>
             <p className="font-num text-lg sm:text-xl font-bold text-[#0B1F3A] mt-1.5 truncate">
-              {formatMoney(salaryComp.expectedSalary, dashCurr, state.currencies, {
+              {formatMoney(nextSal.amount, dashCurr, state.currencies, {
                 hideDecimalsIfWhole: true,
               })}
             </p>
@@ -528,25 +496,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="mt-1 flex items-center justify-between gap-2">
             <span
               className={`text-[11px] font-semibold truncate ${
-                salaryComp.expectedSalaryStatus === 'received'
+                nextSal.status === 'received'
                   ? 'text-emerald-700'
-                  : salaryComp.expectedSalaryStatus === 'pending'
+                  : nextSal.status === 'pending'
                   ? 'text-amber-700'
                   : 'text-slate-500'
               }`}
             >
-              {salaryComp.expectedSalaryStatus === 'received'
+              {nextSal.status === 'pending' && nextSal.expectedDate
+                ? `${nextSal.expectedDate}${nextSal.budgetMonth ? ` → ${formatShortMonthLabel(nextSal.budgetMonth)}` : ''}`
+                : nextSal.status === 'received'
                 ? 'Received'
-                : salaryComp.expectedSalaryStatus === 'pending'
-                ? `Pending${salaryComp.expectedSalaryDate ? ` · ${salaryComp.expectedSalaryDate}` : ''}`
-                : 'Not scheduled'}
+                : 'Set in Profile'}
             </span>
-            {salaryComp.expectedSalaryStatus === 'pending' &&
-            salaryComp.expectedSalaryRecord &&
-            onMarkSalaryReceived ? (
+            {nextSal.status === 'pending' && nextSal.record && onMarkSalaryReceived ? (
               <button
                 type="button"
-                onClick={() => onMarkSalaryReceived(salaryComp.expectedSalaryRecord!)}
+                onClick={() => onMarkSalaryReceived(nextSal.record!)}
                 className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 shrink-0"
               >
                 Mark Received
@@ -554,10 +520,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => onNavigate('income')}
+                onClick={() => onNavigate(nextSal.source === 'none' ? 'profile' : 'income')}
                 className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 shrink-0"
               >
-                {salaryComp.expectedSalaryStatus === 'unset' ? 'Set' : 'Manage'}
+                {nextSal.source === 'none' ? 'Set' : 'View'}
               </button>
             )}
           </div>
@@ -565,23 +531,77 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigate('loans')}
-          className="bg-white border border-slate-200 hover:border-slate-300 rounded-3xl p-4 text-left transition-colors"
+          onClick={() => onNavigate('expenses')}
+          className={`rounded-3xl p-4 text-left border transition-colors ${
+            mb.exceedsBudget
+              ? 'bg-red-50/70 border-red-300 hover:border-red-400'
+              : 'bg-emerald-50/50 border-emerald-200 hover:border-emerald-300'
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">Installments Left</span>
-            <Landmark className="w-4 h-4 text-[#0B1F3A] shrink-0" />
+            <span className="text-xs font-semibold text-[#0B1F3A]">Remaining Monthly Budget</span>
+            <CheckCircle2
+              className={`w-4 h-4 shrink-0 ${
+                mb.exceedsBudget ? 'text-red-600' : 'text-emerald-700'
+              }`}
+            />
           </div>
-          <p className="font-num text-lg sm:text-xl font-bold text-[#0B1F3A] mt-1.5">
-            {snapshot.totalRemainingInstallments}
+          <p
+            className={`font-num text-lg sm:text-xl font-bold mt-1.5 truncate ${
+              mb.exceedsBudget ? 'text-red-600' : 'text-emerald-700'
+            }`}
+          >
+            {formatMoney(mb.remainingBudget, dashCurr, state.currencies, {
+              hideDecimalsIfWhole: true,
+            })}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-            {snapshot.nextEmiLoanName
-              ? `Next: ${snapshot.nextEmiLoanName}`
-              : 'No active loans'}
+          <p className="text-[11px] text-slate-600 mt-0.5 truncate">
+            Salary + Carry Fwd − Plan − EMI
           </p>
         </button>
       </section>
+
+      {(mb.exceedsBudget || mb.exceedsAvailableCash) && (
+        <section
+          className={`rounded-3xl border px-4 py-3.5 flex items-start gap-3 text-xs ${
+            mb.exceedsBudget
+              ? 'bg-red-50 border-red-200 text-red-800'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <p className="font-bold">
+              {mb.exceedsBudget
+                ? `Planned expenses & EMI exceed ${shortMonth} available budget`
+                : 'Upcoming planned payments exceed current cash balance'}
+            </p>
+            <p className="mt-0.5">
+              {mb.exceedsBudget ? (
+                <>
+                  Short by{' '}
+                  <span className="font-num font-bold">
+                    {formatMoney(mb.budgetDeficit, dashCurr, state.currencies, {
+                      hideDecimalsIfWhole: true,
+                    })}
+                  </span>{' '}
+                  (Allocated Salary + Carry Forward − Planned Expenses − Planned EMI).
+                </>
+              ) : (
+                <>
+                  Current cash balance is{' '}
+                  <span className="font-num font-bold">
+                    {formatMoney(mb.cashShortfall, dashCurr, state.currencies, {
+                      hideDecimalsIfWhole: true,
+                    })}
+                  </span>{' '}
+                  below remaining planned spending plus upcoming EMI (pending salary is excluded until received).
+                </>
+              )}
+            </p>
+          </div>
+        </section>
+      )}
 
       {/* Monthly Overview Strip */}
       <section className="bg-white border border-slate-200 rounded-3xl p-5">

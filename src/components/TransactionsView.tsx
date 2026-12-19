@@ -3,17 +3,22 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Banknote,
+  CalendarCheck,
   History,
+  PiggyBank,
   Plus,
+  Receipt,
   Search,
   Trash2,
 } from 'lucide-react';
-import { FinanceState, UnifiedTransaction, UnifiedTxType } from '../types/finance';
+import { FinanceState, NavSection, UnifiedTransaction, UnifiedTxType } from '../types/finance';
 import { formatMoney } from '../utils/currency';
 
 interface TransactionsViewProps {
   state: FinanceState;
   transactions: UnifiedTransaction[];
+  onNavigate?: (nav: NavSection) => void;
   onQuickAddIncome: () => void;
   onQuickAddExpense: () => void;
   onQuickAddTransfer: () => void;
@@ -36,6 +41,7 @@ const TX_TYPE_LABELS: Record<UnifiedTxType, string> = {
 export const TransactionsView: React.FC<TransactionsViewProps> = ({
   state,
   transactions,
+  onNavigate,
   onQuickAddIncome,
   onQuickAddExpense,
   onQuickAddTransfer,
@@ -104,6 +110,32 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Simple Section Hub for Android / Mobile */}
+      {onNavigate && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1" aria-label="Transaction categories">
+          {[
+            { id: 'income' as NavSection, label: 'Income', icon: Banknote },
+            { id: 'expenses' as NavSection, label: 'Expenses', icon: Receipt },
+            { id: 'transfers' as NavSection, label: 'Transfers', icon: ArrowLeftRight },
+            { id: 'savings' as NavSection, label: 'Savings', icon: PiggyBank },
+            { id: 'emi-payments' as NavSection, label: 'EMI Payments', icon: CalendarCheck },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 text-xs font-bold text-[#0B1F3A] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Icon className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Mode toggle: Ledger vs Audit Trail */}
       <div className="flex items-center gap-2">

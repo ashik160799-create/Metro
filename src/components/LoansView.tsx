@@ -19,6 +19,7 @@ interface LoansViewProps {
   onEditLoan: (loan: Loan) => void;
   onDeleteLoan: (loan: LoanComputed) => void;
   onPayEmi: (loan: LoanComputed) => void;
+  onOpenEmiHistory?: () => void;
 }
 
 export const LoansView: React.FC<LoansViewProps> = ({
@@ -28,6 +29,7 @@ export const LoansView: React.FC<LoansViewProps> = ({
   onEditLoan,
   onDeleteLoan,
   onPayEmi,
+  onOpenEmiHistory,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'Active' | 'Closed'>('all');
   const [currencyFilter, setCurrencyFilter] = useState<string>('all');
@@ -81,6 +83,21 @@ export const LoansView: React.FC<LoansViewProps> = ({
           <span>Add Loan</span>
         </button>
       </div>
+
+      {onOpenEmiHistory && (
+        <div className="inline-flex p-1 bg-slate-200/70 rounded-2xl">
+          <span className="min-h-[38px] px-4 py-1.5 text-xs font-bold rounded-xl bg-white text-[#0B1F3A] shadow-xs inline-flex items-center">
+            My Loans ({computedLoans.length})
+          </span>
+          <button
+            type="button"
+            onClick={onOpenEmiHistory}
+            className="min-h-[38px] px-4 py-1.5 text-xs font-bold rounded-xl text-slate-600 hover:text-[#0B1F3A] inline-flex items-center"
+          >
+            EMI History ({state.emiPayments.length})
+          </button>
+        </div>
+      )}
 
       {/* Clear 3-Stat Summary */}
       <div className="bg-white border border-slate-200 rounded-3xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">

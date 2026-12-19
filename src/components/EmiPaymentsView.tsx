@@ -12,6 +12,7 @@ interface EmiPaymentsViewProps {
   onPayEmi: (loan: LoanComputed, targetBillingMonth?: string) => void;
   onEditEmiPayment: (payment: EmiPayment, loan: LoanComputed) => void;
   onDeleteEmiPayment: (payment: EmiPayment) => void;
+  onOpenLoans?: () => void;
 }
 
 const STATUS_BADGE_CLASSES: Record<EmiStatus, string> = {
@@ -28,6 +29,7 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
   onPayEmi,
   onEditEmiPayment,
   onDeleteEmiPayment,
+  onOpenLoans,
 }) => {
   const [selectedLoanId, setSelectedLoanId] = useState<string>('all');
   const [monthScope, setMonthScope] = useState<'all' | 'selected'>('all');
@@ -77,6 +79,21 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
           Track upcoming, due today, overdue, and paid EMIs with exact principal and interest splits.
         </p>
       </div>
+
+      {onOpenLoans && (
+        <div className="inline-flex p-1 bg-slate-200/70 rounded-2xl">
+          <button
+            type="button"
+            onClick={onOpenLoans}
+            className="min-h-[38px] px-4 py-1.5 text-xs font-bold rounded-xl text-slate-600 hover:text-[#0B1F3A] inline-flex items-center"
+          >
+            My Loans ({computedLoans.length})
+          </button>
+          <span className="min-h-[38px] px-4 py-1.5 text-xs font-bold rounded-xl bg-white text-[#0B1F3A] shadow-xs inline-flex items-center">
+            EMI History ({state.emiPayments.length})
+          </span>
+        </div>
+      )}
 
       {/* Automated EMI KPI Summary */}
       <section className="grid grid-cols-2 lg:grid-cols-5 gap-3" aria-label="EMI summary">

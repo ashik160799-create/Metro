@@ -175,19 +175,23 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         .filter((i) => i.monthKey === activeMonth)
         .map((i) => roundMoney(convertCurrency(i.totalAmount, i.currency, dashCurr, state.currencies)))
     );
+    const emiTotal = sumMoney(
+      monthEmis.map((p) =>
+        roundMoney(convertCurrency(p.totalAmount, p.currency, dashCurr, state.currencies))
+      )
+    );
+    const effectiveDirectExpenses =
+      emiTotal > 0
+        ? monthExpenses.filter((e) => e.category.toLowerCase() !== 'loan emi')
+        : monthExpenses;
     const directExp = sumMoney(
-      monthExpenses.map((e) =>
+      effectiveDirectExpenses.map((e) =>
         roundMoney(convertCurrency(e.amount, e.currency, dashCurr, state.currencies))
       )
     );
     const ccExp = sumMoney(
       monthCcPurchases.map((t) =>
         roundMoney(convertCurrency(t.amount, t.currency, dashCurr, state.currencies))
-      )
-    );
-    const emiTotal = sumMoney(
-      monthEmis.map((p) =>
-        roundMoney(convertCurrency(p.totalAmount, p.currency, dashCurr, state.currencies))
       )
     );
     const totalSpent = addMoney(addMoney(directExp, ccExp), emiTotal);
@@ -203,7 +207,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   const spentByCategory = useMemo(() => {
     const map = new Map<string, number>();
-    monthExpenses.forEach((e) => {
+    const effectiveDirectExpenses =
+      monthTotals.emiTotal > 0
+        ? monthExpenses.filter((e) => e.category.toLowerCase() !== 'loan emi')
+        : monthExpenses;
+    effectiveDirectExpenses.forEach((e) => {
       const val = roundMoney(convertCurrency(e.amount, e.currency, dashCurr, state.currencies));
       map.set(e.category, addMoney(map.get(e.category) || 0, val));
     });

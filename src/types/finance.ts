@@ -29,6 +29,14 @@ export interface UserProfile {
   monthlySavingsGoal: number;
   defaultExpenseCurrency: CurrencyCode;
   showIntroOnStartup: boolean;
+  /** Expected monthly salary amount for automatic planning & forecasts */
+  expectedMonthlySalary?: number;
+  /** Currency of the expected monthly salary (defaults to dashboardCurrency) */
+  salaryCurrency?: CurrencyCode;
+  /** Default bank account where monthly salary is deposited */
+  salaryAccountId?: string;
+  /** Automatically assign salary received late in a month (e.g. 26th) to next month's budget */
+  allocateSalaryToNextMonth?: boolean;
   notificationPrefs: NotificationPrefs;
 }
 
