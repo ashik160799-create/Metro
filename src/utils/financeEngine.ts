@@ -505,9 +505,11 @@ export interface FinancialSnapshot {
   totalMonthIncome: number;
   directExpensesMonth: number;
   ccPurchasesMonth: number;
+  monthlyNonEmiExpenses: number; // Actual non-EMI expenses + CC purchases for selectedMonth
   totalMonthExpenses: number; // Direct non-EMI expenses + CC purchases + EMI paid (never double-counted!)
   totalMonthEmiPaid: number;
   totalMonthSavingsAdded: number;
+  monthlySaveBalance: number; // Monthly Salary - Monthly Non-EMI Expenses - Monthly Total EMI (Paid + Payable)
   remainingMonthMoney: number;
   // Enhanced Loan & EMI metrics
   totalEmiPaidAllTime: number;
@@ -982,6 +984,11 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
   const totalMonthlyExpenses = addMoney(
     addMoney(familyTransfers, roomExpenses),
     addMoney(foodExpenses, otherExpenses)
+  );
+  const monthlyNonEmiExpenses = totalMonthlyExpenses;
+  const monthlySaveBalance = subMoney(
+    subMoney(monthlySalary, monthlyNonEmiExpenses),
+    totalMonthEmiCommitment
   );
 
   // Planned expenses respect active monthly budgets and due recurring expenses (<= monthKey),
@@ -1705,9 +1712,11 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     totalMonthIncome,
     directExpensesMonth,
     ccPurchasesMonth,
+    monthlyNonEmiExpenses,
     totalMonthExpenses,
     totalMonthEmiPaid,
     totalMonthSavingsAdded,
+    monthlySaveBalance,
     remainingMonthMoney,
     totalEmiPaidAllTime,
     upcomingEmiThisMonth,

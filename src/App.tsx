@@ -93,7 +93,14 @@ import {
   UserProfile,
 } from './types/finance';
 import { computeFinancialSnapshot, getCurrentRateToAed } from './utils/financeEngine';
-import { formatMonthLabel, getTodayDateString } from './utils/loanMath';
+import {
+  calculateNextEmiSplit,
+  formatMonthLabel,
+  getScheduledEmiForMonth,
+  getTodayDateString,
+  isLoanEmiPaidForMonth,
+  round2,
+} from './utils/loanMath';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -640,25 +647,130 @@ export default function App() {
     editingId?: string
   ) => {
     const id = editingId || makeId('emi');
-    setState((prev) => ({
-      ...prev,
-      emiPayments: editingId
-        ? prev.emiPayments.map((p) => (p.id === editingId ? { ...p, ...paymentData } : p))
-        : [{ ...paymentData, id, createdAt: new Date().toISOString() }, ...prev.emiPayments],
-      auditLogs: withAudit(
-        prev,
-        editingId ? 'update' : 'create',
-        'loan_payment',
-        id,
-        `Recorded EMI #${paymentData.installmentNumber} (${paymentData.currency} ${paymentData.totalAmount})`
-      ),
-    }));
+    let blockedDuplicate = false;
+    setState((prev) => {
+      if (!editingId && (paymentData.paymentType || 'emi') === 'emi') {
+        const exists = isLoanEmiPaidForMonth(
+          paymentData.loanId,
+          paymentData.billingMonth,
+          prev.emiPayments
+        );
+        if (exists) {
+          blockedDuplicate = true;
+          return prev;
+        }
+      }
+      return {
+        ...prev,
+        emiPayments: editingId
+          ? prev.emiPayments.map((p) => (p.id === editingId ? { ...p, ...paymentData } : p))
+          : [{ ...paymentData, id, createdAt: new Date().toISOString() }, ...prev.emiPayments],
+        auditLogs: withAudit(
+          prev,
+          editingId ? 'update' : 'create',
+          'loan_payment',
+          id,
+          `Recorded EMI #${paymentData.installmentNumber} (${paymentData.currency} ${paymentData.totalAmount})`
+        ),
+      };
+    });
+    if (blockedDuplicate) {
+      showToast(`EMI for ${formatMonthLabel(paymentData.billingMonth)} is already marked Paid.`);
+      return;
+    }
     setPayEmiLoan(null);
     setEditingEmiPayment(null);
     showToast(
       editingId
         ? `Updated EMI #${paymentData.installmentNumber}.`
         : `Recorded EMI #${paymentData.installmentNumber} and updated balances.`
+    );
+  };
+
+  const handleMarkEmiAsPaid = (loan: LoanComputed, targetBillingMonth?: string) => {
+    const billingMonth = targetBillingMonth || state.selectedMonth;
+    const alreadyPaid = isLoanEmiPaidForMonth(loan.id, billingMonth, state.emiPayments);
+    if (alreadyPaid) {
+      showToast(`${loan.name} EMI for ${formatMonthLabel(billingMonth)} is already Paid.`);
+      return;
+    }
+    if (loan.status === 'Closed' || loan.outstandingBalance <= 0.01) {
+      showToast(`${loan.name} is already paid off.`);
+      return;
+    }
+
+    const id = makeId('emi');
+    const today = getTodayDateString();
+    let blockedDuplicate = false;
+    let recordedTotal = 0;
+    let recordedPrincipal = 0;
+
+    setState((prev) => {
+      if (isLoanEmiPaidForMonth(loan.id, billingMonth, prev.emiPayments)) {
+        blockedDuplicate = true;
+        return prev;
+      }
+      const rawLoan = prev.loans.find((l) => l.id === loan.id);
+      if (!rawLoan) return prev;
+
+      const schedRow = getScheduledEmiForMonth(rawLoan, prev.emiPayments, billingMonth);
+      const split =
+        schedRow && schedRow.status === 'Upcoming'
+          ? {
+              totalAmount: schedRow.emi,
+              principalComponent: schedRow.principal,
+              interestComponent: schedRow.interest,
+            }
+          : calculateNextEmiSplit(loan.outstandingBalance, rawLoan.interestRate, rawLoan.monthlyEmi);
+
+      const principalComponent = round2(
+        Math.max(0, Math.min(loan.outstandingBalance, split.principalComponent))
+      );
+      const interestComponent = round2(Math.max(0, split.interestComponent));
+      const totalAmount = round2(principalComponent + interestComponent);
+      recordedTotal = totalAmount;
+      recordedPrincipal = principalComponent;
+
+      const defaultAccId =
+        prev.accounts.find((a) => a.currency === rawLoan.currency)?.id || prev.accounts[0]?.id;
+
+      const newPayment: EmiPayment = {
+        id,
+        loanId: rawLoan.id,
+        accountId: defaultAccId || undefined,
+        billingMonth,
+        paymentDate: today,
+        installmentNumber: schedRow?.installment ?? loan.nextInstallmentNumber,
+        paymentType: 'emi',
+        totalAmount,
+        principalComponent,
+        interestComponent,
+        currency: rawLoan.currency,
+        exchangeRateToBase: getCurrentRateToAed(rawLoan.currency, prev.currencies),
+        isManualSplit: false,
+        notes: `Marked as Paid for ${formatMonthLabel(billingMonth)}`,
+        createdAt: new Date().toISOString(),
+      };
+
+      return {
+        ...prev,
+        emiPayments: [newPayment, ...prev.emiPayments],
+        auditLogs: withAudit(
+          prev,
+          'create',
+          'loan_payment',
+          id,
+          `Marked ${rawLoan.name} EMI (${billingMonth}) as Paid: ${rawLoan.currency} ${totalAmount} (Principal ${principalComponent})`
+        ),
+      };
+    });
+
+    if (blockedDuplicate) {
+      showToast(`${loan.name} EMI for ${formatMonthLabel(billingMonth)} is already Paid.`);
+      return;
+    }
+    showToast(
+      `Marked Paid (${loan.currency} ${recordedTotal.toLocaleString()}). Loan balance reduced by ${loan.currency} ${recordedPrincipal.toLocaleString()}.`
     );
   };
 
@@ -1514,6 +1626,7 @@ export default function App() {
                 setPayEmiDefaultMonth(state.selectedMonth);
                 setPayEmiLoan(loan);
               }}
+              onMarkAsPaid={handleMarkEmiAsPaid}
               onOpenEmiHistory={() => setActiveNav('emi-payments')}
             />
           )}
@@ -1528,6 +1641,7 @@ export default function App() {
                 setPayEmiDefaultMonth(targetBillingMonth || state.selectedMonth);
                 setPayEmiLoan(loan);
               }}
+              onMarkAsPaid={handleMarkEmiAsPaid}
               onEditEmiPayment={(payment, loan) => {
                 setEditingEmiPayment(payment);
                 setPayEmiDefaultMonth(payment.billingMonth);

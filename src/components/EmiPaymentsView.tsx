@@ -10,6 +10,7 @@ interface EmiPaymentsViewProps {
   snapshot: FinancialSnapshot;
   computedLoans: LoanComputed[];
   onPayEmi: (loan: LoanComputed, targetBillingMonth?: string) => void;
+  onMarkAsPaid?: (loan: LoanComputed, targetBillingMonth?: string) => void;
   onEditEmiPayment: (payment: EmiPayment, loan: LoanComputed) => void;
   onDeleteEmiPayment: (payment: EmiPayment) => void;
   onOpenLoans?: () => void;
@@ -17,7 +18,7 @@ interface EmiPaymentsViewProps {
 
 const STATUS_BADGE_CLASSES: Record<EmiStatus, string> = {
   Paid: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  Upcoming: 'bg-slate-100 text-slate-700 border-slate-200',
+  Upcoming: 'bg-amber-50 text-amber-800 border-amber-200',
   'Due Today': 'bg-amber-50 text-amber-800 border-amber-200',
   Overdue: 'bg-red-50 text-red-700 border-red-200',
 };
@@ -27,6 +28,7 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
   snapshot,
   computedLoans,
   onPayEmi,
+  onMarkAsPaid,
   onEditEmiPayment,
   onDeleteEmiPayment,
   onOpenLoans,
@@ -220,7 +222,13 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                           STATUS_BADGE_CLASSES[item.status]
                         }`}
                       >
-                        {item.status}
+                        {item.status === 'Paid'
+                          ? 'Paid'
+                          : item.status === 'Overdue'
+                          ? 'Pending · Overdue'
+                          : item.status === 'Due Today'
+                          ? 'Pending · Due Today'
+                          : 'Pending'}
                       </span>
                     </div>
                     {isPaid && item.paidPayment ? (
@@ -264,13 +272,27 @@ export const EmiPaymentsView: React.FC<EmiPaymentsViewProps> = ({
                         <span>Paid</span>
                       </span>
                     ) : loan ? (
-                      <button
-                        type="button"
-                        onClick={() => onPayEmi(loan, item.billingMonth)}
-                        className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
-                      >
-                        PAY EMI
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onMarkAsPaid
+                              ? onMarkAsPaid(loan, item.billingMonth)
+                              : onPayEmi(loan, item.billingMonth)
+                          }
+                          className="min-h-[42px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>Mark as Paid</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPayEmi(loan, item.billingMonth)}
+                          className="min-h-[42px] px-3 py-2 rounded-2xl border border-slate-200 text-[#0B1F3A] hover:bg-slate-50 text-xs font-bold transition-colors whitespace-nowrap"
+                        >
+                          Custom
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 </div>
