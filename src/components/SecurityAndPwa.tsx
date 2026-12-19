@@ -14,6 +14,10 @@ import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 export const LOCAL_PIN_HASH_KEY = 'my_finance_local_pin_hash_v1';
 
+export function getLocalPinKey(uid?: string | null): string {
+  return uid ? `my_finance_local_pin_u_${uid}_v1` : LOCAL_PIN_HASH_KEY;
+}
+
 export async function hashPinLocally(pin: string): Promise<string> {
   const data = new TextEncoder().encode(`myfinance-salt-v1:${pin}`);
   const digest = await crypto.subtle.digest('SHA-256', data);

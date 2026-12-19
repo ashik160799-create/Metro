@@ -558,9 +558,21 @@ export function normalizeFinanceState(parsed: Partial<FinanceState> | null | und
   };
 }
 
-export function loadFinanceState(): FinanceState {
+export function getStorageKey(uid?: string | null): string {
+  return uid ? `my_finance_manager_state_u_${uid}_v1` : STORAGE_KEY;
+}
+
+export function hasStoredFinanceState(uid?: string | null): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    return Boolean(localStorage.getItem(getStorageKey(uid)));
+  } catch {
+    return false;
+  }
+}
+
+export function loadFinanceState(uid?: string | null): FinanceState {
+  try {
+    const raw = localStorage.getItem(getStorageKey(uid));
     if (!raw) {
       // Production clean start (no fake transaction records by default)
       return createEmptyState(getCurrentMonthKey(), 'AED', undefined, false);
@@ -572,10 +584,18 @@ export function loadFinanceState(): FinanceState {
   }
 }
 
-export function saveFinanceState(state: FinanceState): void {
+export function saveFinanceState(state: FinanceState, uid?: string | null): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(getStorageKey(uid), JSON.stringify(state));
   } catch {
     // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearFinanceState(uid?: string | null): void {
+  try {
+    localStorage.removeItem(getStorageKey(uid));
+  } catch {
+    // Ignore storage errors gracefully
   }
 }

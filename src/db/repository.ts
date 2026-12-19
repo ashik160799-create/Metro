@@ -34,6 +34,26 @@ function toDec(v: number | undefined, decimals = 2): string {
   return n.toFixed(decimals);
 }
 
+function toDbId(userId: number, clientId: string): string {
+  const prefix = `${userId}::`;
+  return clientId.startsWith(prefix) ? clientId : `${prefix}${clientId}`;
+}
+
+function toDbIdOpt(userId: number, clientId?: string | null): string | null {
+  if (!clientId) return null;
+  return toDbId(userId, clientId);
+}
+
+function fromDbId(userId: number, dbId: string): string {
+  const prefix = `${userId}::`;
+  return dbId.startsWith(prefix) ? dbId.slice(prefix.length) : dbId;
+}
+
+function fromDbIdOpt(userId: number, dbId?: string | null): string | undefined {
+  if (!dbId) return undefined;
+  return fromDbId(userId, dbId);
+}
+
 export function hashPin(pin: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(pin, salt, 64).toString('hex');
@@ -204,7 +224,7 @@ export async function loadUserFinanceState(
     const incomes = txRows
       .filter((t) => t.txType === 'income')
       .map((t) => ({
-        id: t.id,
+        id: fromDbId(userId, t.id),
         type: (t.incomeSubType === 'additional' ? 'additional' : 'salary') as 'salary' | 'additional',
         category: t.category,
         monthKey: t.monthKey,
@@ -215,7 +235,7 @@ export async function loadUserFinanceState(
         basicSalary: toNum(t.basicSalary, 0),
         allowances: toNum(t.allowances, 0),
         totalAmount: toNum(t.amount, 0),
-        accountId: t.accountId || undefined,
+        accountId: fromDbIdOpt(userId, t.accountId),
         isRecurring: t.isRecurring,
         notes: t.notes || undefined,
         createdAt: t.createdAt.toISOString(),
@@ -224,7 +244,7 @@ export async function loadUserFinanceState(
     const expenses = txRows
       .filter((t) => t.txType === 'expense')
       .map((t) => ({
-        id: t.id,
+        id: fromDbId(userId, t.id),
         monthKey: t.monthKey,
         date: t.date,
         category: t.category,
@@ -233,8 +253,8 @@ export async function loadUserFinanceState(
         currency: t.currency,
         exchangeRateToBase: toNum(t.exchangeRateToBase, 1),
         paymentMethod: (t.paymentMethod as FinanceState['expenses'][0]['paymentMethod']) || 'Bank Transfer',
-        accountId: t.accountId || undefined,
-        creditCardId: t.creditCardId || undefined,
+        accountId: fromDbIdOpt(userId, t.accountId),
+        creditCardId: fromDbIdOpt(userId, t.creditCardId),
         isRecurring: t.isRecurring,
         notes: t.notes || undefined,
         createdAt: t.createdAt.toISOString(),
@@ -256,7 +276,7 @@ export async function loadUserFinanceState(
           isCustom: c.isCustom,
         })),
         accounts: accRows.map((a) => ({
-          id: a.id,
+          id: fromDbId(userId, a.id),
           bankName: a.bankName,
           nickname: a.nickname,
           accountType: a.accountType as FinanceState['accounts'][0]['accountType'],
@@ -266,7 +286,7 @@ export async function loadUserFinanceState(
           createdAt: a.createdAt.toISOString(),
         })),
         loans: loanRows.map((l) => ({
-          id: l.id,
+          id: fromDbId(userId, l.id),
           name: l.name,
           lender: l.lender,
           loanType: l.loanType as FinanceState['loans'][0]['loanType'],
@@ -284,9 +304,9 @@ export async function loadUserFinanceState(
           createdAt: l.createdAt.toISOString(),
         })),
         emiPayments: emiRows.map((p) => ({
-          id: p.id,
-          loanId: p.loanId,
-          accountId: p.accountId || undefined,
+          id: fromDbId(userId, p.id),
+          loanId: fromDbId(userId, p.loanId),
+          accountId: fromDbIdOpt(userId, p.accountId),
           billingMonth: p.billingMonth,
           paymentDate: p.paymentDate,
           installmentNumber: p.installmentNumber,
@@ -301,7 +321,7 @@ export async function loadUserFinanceState(
           createdAt: p.createdAt.toISOString(),
         })),
         creditCards: ccRows.map((c) => ({
-          id: c.id,
+          id: fromDbId(userId, c.id),
           cardName: c.cardName,
           bankName: c.bankName,
           creditLimit: toNum(c.creditLimit, 0),
@@ -314,10 +334,10 @@ export async function loadUserFinanceState(
           createdAt: c.createdAt.toISOString(),
         })),
         creditCardTransactions: ccTxRows.map((t) => ({
-          id: t.id,
-          cardId: t.cardId,
+          id: fromDbId(userId, t.id),
+          cardId: fromDbId(userId, t.cardId),
           txType: (t.txType === 'bill_payment' ? 'bill_payment' : 'purchase') as 'purchase' | 'bill_payment',
-          accountId: t.accountId || undefined,
+          accountId: fromDbIdOpt(userId, t.accountId),
           title: t.title,
           category: t.category,
           amount: toNum(t.amount, 0),
@@ -331,7 +351,7 @@ export async function loadUserFinanceState(
         incomes,
         expenses,
         budgets: budgetRows.map((b) => ({
-          id: b.id,
+          id: fromDbId(userId, b.id),
           category: b.category,
           monthKey: b.monthKey,
           limitAmount: toNum(b.limitAmount, 0),
@@ -339,7 +359,7 @@ export async function loadUserFinanceState(
           alertThresholdPct: b.alertThresholdPct,
         })),
         savingsGoals: savGoalRows.map((g) => ({
-          id: g.id,
+          id: fromDbId(userId, g.id),
           name: g.name,
           goalType: (g.goalType === 'Emergency Fund' ? 'Emergency Fund' : 'Savings Goal') as
             | 'Savings Goal'
@@ -348,14 +368,14 @@ export async function loadUserFinanceState(
           openingSaved: toNum(g.openingSaved, 0),
           currency: g.currency,
           targetDate: g.targetDate,
-          linkedAccountId: g.linkedAccountId || undefined,
+          linkedAccountId: fromDbIdOpt(userId, g.linkedAccountId),
           notes: g.notes || undefined,
           createdAt: g.createdAt.toISOString(),
         })),
         savingsContributions: savContribRows.map((c) => ({
-          id: c.id,
-          goalId: c.goalId,
-          accountId: c.accountId || undefined,
+          id: fromDbId(userId, c.id),
+          goalId: fromDbId(userId, c.goalId),
+          accountId: fromDbIdOpt(userId, c.accountId),
           txType: (c.txType === 'withdrawal' ? 'withdrawal' : 'contribution') as 'contribution' | 'withdrawal',
           amount: toNum(c.amount, 0),
           currency: c.currency,
@@ -366,7 +386,7 @@ export async function loadUserFinanceState(
           createdAt: c.createdAt.toISOString(),
         })),
         investments: invRows.map((inv) => ({
-          id: inv.id,
+          id: fromDbId(userId, inv.id),
           name: inv.name,
           category: inv.category as FinanceState['investments'][0]['category'],
           purchaseDate: inv.purchaseDate,
@@ -374,14 +394,14 @@ export async function loadUserFinanceState(
           currency: inv.currency,
           units: toNum(inv.units, 1),
           currentValuation: toNum(inv.currentValuation, 0),
-          accountId: inv.accountId || undefined,
+          accountId: fromDbIdOpt(userId, inv.accountId),
           notes: inv.notes || undefined,
           createdAt: inv.createdAt.toISOString(),
           updatedAt: inv.updatedAt.toISOString(),
         })),
         investmentTransactions: invTxRows.map((itx) => ({
-          id: itx.id,
-          investmentId: itx.investmentId,
+          id: fromDbId(userId, itx.id),
+          investmentId: fromDbId(userId, itx.investmentId),
           txType: itx.txType as FinanceState['investmentTransactions'][0]['txType'],
           amount: toNum(itx.amount, 0),
           units: toNum(itx.units, 0),
@@ -392,9 +412,9 @@ export async function loadUserFinanceState(
           createdAt: itx.createdAt.toISOString(),
         })),
         transfers: transferRows.map((tr) => ({
-          id: tr.id,
-          fromAccountId: tr.fromAccountId,
-          toAccountId: tr.toAccountId,
+          id: fromDbId(userId, tr.id),
+          fromAccountId: fromDbId(userId, tr.fromAccountId),
+          toAccountId: fromDbId(userId, tr.toAccountId),
           transferLabel: tr.transferLabel as FinanceState['transfers'][0]['transferLabel'],
           fromAmount: toNum(tr.fromAmount, 0),
           fromCurrency: tr.fromCurrency,
@@ -409,7 +429,7 @@ export async function loadUserFinanceState(
           createdAt: tr.createdAt.toISOString(),
         })),
         financialGoals: finGoalRows.map((fg) => ({
-          id: fg.id,
+          id: fromDbId(userId, fg.id),
           name: fg.name,
           category: fg.category as FinanceState['financialGoals'][0]['category'],
           targetAmount: toNum(fg.targetAmount, 0),
@@ -422,10 +442,10 @@ export async function loadUserFinanceState(
         incomeCategories: incCatRows.map((c) => c.name),
         expenseCategories: expCatRows.map((c) => c.name),
         auditLogs: auditRows.slice(0, 100).map((a) => ({
-          id: a.id,
+          id: fromDbId(userId, a.id),
           action: a.action,
           entityType: a.entityType,
-          entityId: a.entityId,
+          entityId: fromDbId(userId, a.entityId),
           summary: a.summary,
           createdAt: a.createdAt.toISOString(),
         })),
@@ -498,7 +518,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.accounts?.length) {
         await tx.insert(accounts).values(
           state.accounts.map((a) => ({
-            id: a.id,
+            id: toDbId(userId, a.id),
             userId,
             bankName: a.bankName,
             nickname: a.nickname,
@@ -513,7 +533,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.loans?.length) {
         await tx.insert(loans).values(
           state.loans.map((l) => ({
-            id: l.id,
+            id: toDbId(userId, l.id),
             userId,
             name: l.name,
             lender: l.lender,
@@ -539,10 +559,10 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
         if (validPayments.length) {
           await tx.insert(loanPayments).values(
             validPayments.map((p) => ({
-              id: p.id,
+              id: toDbId(userId, p.id),
               userId,
-              loanId: p.loanId,
-              accountId: p.accountId || null,
+              loanId: toDbId(userId, p.loanId),
+              accountId: toDbIdOpt(userId, p.accountId),
               billingMonth: p.billingMonth,
               paymentDate: p.paymentDate,
               installmentNumber: p.installmentNumber,
@@ -562,7 +582,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.creditCards?.length) {
         await tx.insert(creditCards).values(
           state.creditCards.map((c) => ({
-            id: c.id,
+            id: toDbId(userId, c.id),
             userId,
             cardName: c.cardName,
             bankName: c.bankName,
@@ -583,11 +603,11 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
         if (validCcTx.length) {
           await tx.insert(creditCardTransactions).values(
             validCcTx.map((t) => ({
-              id: t.id,
+              id: toDbId(userId, t.id),
               userId,
-              cardId: t.cardId,
+              cardId: toDbId(userId, t.cardId),
               txType: t.txType,
-              accountId: t.accountId || null,
+              accountId: toDbIdOpt(userId, t.accountId),
               title: t.title,
               category: t.category,
               amount: toDec(t.amount),
@@ -603,7 +623,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
 
       const unifiedIncomeExpense = [
         ...(state.incomes || []).map((i) => ({
-          id: i.id,
+          id: toDbId(userId, i.id),
           userId,
           txType: 'income',
           incomeSubType: i.type,
@@ -617,13 +637,13 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
           currency: i.currency,
           exchangeRateToBase: toDec(i.exchangeRateToBase ?? 1, 6),
           paymentMethod: 'Bank Transfer',
-          accountId: i.accountId || null,
+          accountId: toDbIdOpt(userId, i.accountId),
           creditCardId: null,
           isRecurring: Boolean(i.isRecurring),
           notes: i.notes || null,
         })),
         ...(state.expenses || []).map((e) => ({
-          id: e.id,
+          id: toDbId(userId, e.id),
           userId,
           txType: 'expense',
           incomeSubType: null,
@@ -637,8 +657,8 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
           currency: e.currency,
           exchangeRateToBase: toDec(e.exchangeRateToBase ?? 1, 6),
           paymentMethod: e.paymentMethod || 'Bank Transfer',
-          accountId: e.accountId || null,
-          creditCardId: e.creditCardId || null,
+          accountId: toDbIdOpt(userId, e.accountId),
+          creditCardId: toDbIdOpt(userId, e.creditCardId),
           isRecurring: Boolean(e.isRecurring),
           notes: e.notes || null,
         })),
@@ -650,7 +670,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.budgets?.length) {
         await tx.insert(budgets).values(
           state.budgets.map((b) => ({
-            id: b.id,
+            id: toDbId(userId, b.id),
             userId,
             category: b.category,
             monthKey: b.monthKey,
@@ -664,7 +684,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.savingsGoals?.length) {
         await tx.insert(savingsGoals).values(
           state.savingsGoals.map((g) => ({
-            id: g.id,
+            id: toDbId(userId, g.id),
             userId,
             name: g.name,
             goalType: g.goalType,
@@ -672,7 +692,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
             openingSaved: toDec(g.openingSaved),
             currency: g.currency,
             targetDate: g.targetDate,
-            linkedAccountId: g.linkedAccountId || null,
+            linkedAccountId: toDbIdOpt(userId, g.linkedAccountId),
             notes: g.notes || null,
           }))
         );
@@ -684,10 +704,10 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
         if (validContribs.length) {
           await tx.insert(savingsContributions).values(
             validContribs.map((c) => ({
-              id: c.id,
+              id: toDbId(userId, c.id),
               userId,
-              goalId: c.goalId,
-              accountId: c.accountId || null,
+              goalId: toDbId(userId, c.goalId),
+              accountId: toDbIdOpt(userId, c.accountId),
               txType: c.txType,
               amount: toDec(c.amount),
               currency: c.currency,
@@ -703,7 +723,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.investments?.length) {
         await tx.insert(investments).values(
           state.investments.map((inv) => ({
-            id: inv.id,
+            id: toDbId(userId, inv.id),
             userId,
             name: inv.name,
             category: inv.category,
@@ -712,7 +732,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
             currency: inv.currency,
             units: toDec(inv.units, 6),
             currentValuation: toDec(inv.currentValuation),
-            accountId: inv.accountId || null,
+            accountId: toDbIdOpt(userId, inv.accountId),
             notes: inv.notes || null,
           }))
         );
@@ -724,9 +744,9 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
         if (validItx.length) {
           await tx.insert(investmentTransactions).values(
             validItx.map((t) => ({
-              id: t.id,
+              id: toDbId(userId, t.id),
               userId,
-              investmentId: t.investmentId,
+              investmentId: toDbId(userId, t.investmentId),
               txType: t.txType,
               amount: toDec(t.amount),
               units: toDec(t.units, 6),
@@ -742,10 +762,10 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.transfers?.length) {
         await tx.insert(transfers).values(
           state.transfers.map((tr) => ({
-            id: tr.id,
+            id: toDbId(userId, tr.id),
             userId,
-            fromAccountId: tr.fromAccountId,
-            toAccountId: tr.toAccountId,
+            fromAccountId: toDbId(userId, tr.fromAccountId),
+            toAccountId: toDbId(userId, tr.toAccountId),
             transferLabel: tr.transferLabel,
             fromAmount: toDec(tr.fromAmount),
             fromCurrency: tr.fromCurrency,
@@ -764,7 +784,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.financialGoals?.length) {
         await tx.insert(financialGoals).values(
           state.financialGoals.map((fg) => ({
-            id: fg.id,
+            id: toDbId(userId, fg.id),
             userId,
             name: fg.name,
             category: fg.category,
@@ -792,11 +812,11 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
       if (state.auditLogs?.length) {
         await tx.insert(auditLogs).values(
           state.auditLogs.slice(0, 100).map((a) => ({
-            id: a.id,
+            id: toDbId(userId, a.id),
             userId,
             action: a.action,
             entityType: a.entityType,
-            entityId: a.entityId,
+            entityId: toDbId(userId, a.entityId),
             summary: a.summary,
           }))
         );

@@ -38,8 +38,8 @@ import { getAvatarBgClass, getInitials, ProfileView } from './components/Profile
 import { ReportsView } from './components/ReportsView';
 import { SavingsView } from './components/SavingsView';
 import {
+  getLocalPinKey,
   hashPinLocally,
-  LOCAL_PIN_HASH_KEY,
   NotificationsModal,
   OfflineBanner,
   PinLockOverlay,
@@ -48,9 +48,12 @@ import {
 import { TransactionsView } from './components/TransactionsView';
 import { GoalsView, TransfersView } from './components/TransfersAndGoalsView';
 import {
+  clearFinanceState,
   createEmptyState,
   createInitialSeedState,
   DEFAULT_EXPENSE_CATEGORIES,
+  getCurrentMonthKey,
+  hasStoredFinanceState,
   loadFinanceState,
   normalizeFinanceState,
   saveFinanceState,
@@ -106,15 +109,18 @@ export default function App() {
 
   // Cloud Auth & Sync state
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [activeStorageUid, setActiveStorageUid] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const hydratedFromCloudRef = useRef(false);
+  const hydratedUidRef = useRef<string | null>(null);
+  const activeStorageUidRef = useRef<string | null>(null);
   const skipNextSyncRef = useRef(false);
+  const skipNextLocalSaveRef = useRef(false);
 
   // Security PIN Lock & Notifications
-  const [hasPin, setHasPin] = useState<boolean>(() => Boolean(localStorage.getItem(LOCAL_PIN_HASH_KEY)));
+  const [hasPin, setHasPin] = useState<boolean>(() => Boolean(localStorage.getItem(getLocalPinKey(null))));
   const [isLocked, setIsLocked] = useState<boolean>(() =>
-    Boolean(localStorage.getItem(LOCAL_PIN_HASH_KEY))
+    Boolean(localStorage.getItem(getLocalPinKey(null)))
   );
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -153,10 +159,14 @@ export default function App() {
     ...(prev.auditLogs || []).slice(0, 99),
   ];
 
-  // Persist locally immediately (offline-first)
+  // Persist locally immediately in the active user's isolated storage slot (offline-first)
   useEffect(() => {
-    saveFinanceState(state);
-  }, [state]);
+    if (skipNextLocalSaveRef.current) {
+      skipNextLocalSaveRef.current = false;
+      return;
+    }
+    saveFinanceState(state, activeStorageUidRef.current);
+  }, [state, activeStorageUid]);
 
   useEffect(() => {
     if (!toast) return;
@@ -188,16 +198,55 @@ export default function App() {
     [showToast]
   );
 
-  // Firebase Auth listener & initial cloud hydration
+  // Firebase Auth listener & strict per-user local + cloud hydration
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
+      const prevUid = activeStorageUidRef.current;
       setAuthUser(user);
+
       if (!user) {
-        hydratedFromCloudRef.current = false;
+        hydratedUidRef.current = null;
+        activeStorageUidRef.current = null;
+        setActiveStorageUid(null);
+        setLastSyncedAt(null);
+        const guestHasPin = Boolean(localStorage.getItem(getLocalPinKey(null)));
+        setHasPin(guestHasPin);
+        setIsLocked(guestHasPin);
+        if (prevUid !== null) {
+          skipNextLocalSaveRef.current = true;
+          skipNextSyncRef.current = true;
+          setState(loadFinanceState(null));
+        }
         return;
       }
-      if (hydratedFromCloudRef.current) return;
-      hydratedFromCloudRef.current = true;
+
+      if (hydratedUidRef.current === user.uid) return;
+      hydratedUidRef.current = user.uid;
+
+      // Switch strictly to this user's isolated local cache & PIN slot
+      activeStorageUidRef.current = user.uid;
+      setActiveStorageUid(user.uid);
+      const userLocalPin = Boolean(localStorage.getItem(getLocalPinKey(user.uid)));
+      setHasPin(userLocalPin);
+      setIsLocked(userLocalPin);
+
+      const userHasOwnLocal = hasStoredFinanceState(user.uid);
+      const userOwnLocalState = userHasOwnLocal
+        ? loadFinanceState(user.uid)
+        : createEmptyState(
+            getCurrentMonthKey(),
+            'AED',
+            {
+              email: user.email || '',
+              fullName: user.displayName || 'MY FINANCE User',
+            },
+            true
+          );
+
+      // Immediately show only this user's own state (clean empty slate if brand new)
+      skipNextLocalSaveRef.current = true;
+      skipNextSyncRef.current = true;
+      setState(userOwnLocalState);
 
       try {
         const res = await authFetch('/api/finance/state');
@@ -207,25 +256,37 @@ export default function App() {
           hasPin: boolean;
           state: Partial<FinanceState> | null;
         };
+        if (activeStorageUidRef.current !== user.uid) return;
+
         if (data.hasPin) {
           setHasPin(true);
         }
+
         if (data.hasCloudData && data.state) {
-          skipNextSyncRef.current = true;
-          setState((prev) =>
-            normalizeFinanceState({
-              ...prev,
-              ...data.state,
-              selectedMonth: prev.selectedMonth,
-            })
+          const freshBase = createEmptyState(
+            getCurrentMonthKey(),
+            data.state.dashboardCurrency || 'AED',
+            {
+              email: user.email || '',
+              fullName: user.displayName || 'MY FINANCE User',
+            },
+            true
           );
+          const nextState = normalizeFinanceState({
+            ...freshBase,
+            ...data.state,
+            selectedMonth: userOwnLocalState.selectedMonth || getCurrentMonthKey(),
+          });
+          skipNextSyncRef.current = true;
+          saveFinanceState(nextState, user.uid);
+          setState(nextState);
           setLastSyncedAt(new Date().toISOString());
         } else {
-          // Push current local records to initialize cloud storage for this user
-          await syncToCloud(loadFinanceState(), true);
+          // Brand new cloud account: sync only this user's own data (clean empty state for new users)
+          await syncToCloud(userOwnLocalState, true);
         }
       } catch {
-        // Offline or transient error — local state stays active
+        // Offline or transient error — this user's isolated local state stays active
       }
     });
     return () => unsub();
@@ -233,7 +294,7 @@ export default function App() {
 
   // Debounced auto-sync to PostgreSQL when signed in & online
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || activeStorageUid !== authUser.uid) return;
     if (skipNextSyncRef.current) {
       skipNextSyncRef.current = false;
       return;
@@ -242,13 +303,13 @@ export default function App() {
       void syncToCloud(state, true);
     }, 1200);
     return () => clearTimeout(timer);
-  }, [state, authUser, syncToCloud]);
+  }, [state, authUser, activeStorageUid, syncToCloud]);
 
   // Auto-sync when connectivity returns
   useEffect(() => {
     const onOnline = () => {
-      if (auth.currentUser) {
-        void syncToCloud(loadFinanceState(), true);
+      if (auth.currentUser && activeStorageUidRef.current === auth.currentUser.uid) {
+        void syncToCloud(loadFinanceState(auth.currentUser.uid), true);
       }
     };
     window.addEventListener('online', onOnline);
@@ -275,12 +336,13 @@ export default function App() {
   };
 
   const handleSetPin = async (pin: string | null) => {
+    const pinKey = getLocalPinKey(activeStorageUidRef.current);
     if (pin) {
       const localHash = await hashPinLocally(pin);
-      localStorage.setItem(LOCAL_PIN_HASH_KEY, localHash);
+      localStorage.setItem(pinKey, localHash);
       setHasPin(true);
     } else {
-      localStorage.removeItem(LOCAL_PIN_HASH_KEY);
+      localStorage.removeItem(pinKey);
       setHasPin(false);
     }
     if (auth.currentUser && navigator.onLine) {
@@ -311,7 +373,7 @@ export default function App() {
         // Fallback to local SHA-256 verification when offline
       }
     }
-    const stored = localStorage.getItem(LOCAL_PIN_HASH_KEY);
+    const stored = localStorage.getItem(getLocalPinKey(activeStorageUidRef.current));
     if (!stored) return true;
     const candidate = await hashPinLocally(pin);
     return candidate === stored;
@@ -326,12 +388,19 @@ export default function App() {
       variant: 'danger',
       action: async () => {
         try {
+          const uidToClear = auth.currentUser?.uid ?? activeStorageUidRef.current;
           if (auth.currentUser) {
             await authFetch('/api/account', { method: 'DELETE' });
             await logOut();
           }
-          localStorage.removeItem(LOCAL_PIN_HASH_KEY);
+          clearFinanceState(uidToClear);
+          localStorage.removeItem(getLocalPinKey(uidToClear));
+          hydratedUidRef.current = null;
+          activeStorageUidRef.current = null;
+          setActiveStorageUid(null);
           setHasPin(false);
+          setIsLocked(false);
+          setLastSyncedAt(null);
           setState(createEmptyState());
           setPendingConfirm(null);
           showToast('Account data deleted.');
