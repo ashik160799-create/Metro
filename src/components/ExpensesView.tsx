@@ -670,7 +670,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             if (e.target === e.currentTarget) setModalOpen(false);
           }}
         >
-          <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92vh] overflow-y-auto">
+          <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92dvh] pb-safe overflow-y-auto">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white">
               <h2 className="text-lg font-bold text-[#0B1F3A]">
                 {editingEntry ? 'Edit Expense' : 'Add Expense'}

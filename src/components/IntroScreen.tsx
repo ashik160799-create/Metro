@@ -68,7 +68,7 @@ export const IntroScreen: React.FC<IntroScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-white text-[#0B1F3A] flex flex-col justify-between">
+    <div className="min-h-dvh bg-white text-[#0B1F3A] flex flex-col justify-between pt-safe pb-safe">
       {/* Clean Header */}
       <header className="w-full max-w-4xl mx-auto px-5 sm:px-8 pt-6 pb-2 flex items-center justify-between">
         <BrandLogo size={40} showTagline />

@@ -25,13 +25,11 @@ import { formatMoney } from '../utils/currency';
 import { downloadJsonBackup, exportToExcel, exportToPdf } from '../utils/exportTools';
 import { formatMonthLabel, getBudgetMonthForSalaryDate } from '../utils/loanMath';
 import { BrandLogo } from './BrandLogo';
-import { RECOVERY_QUESTIONS } from './SecurityAndPwa';
 
 interface ProfileViewProps {
   state: FinanceState;
   authUser: FirebaseUser | null;
   hasPin: boolean;
-  pinRecoveryQuestion?: string | null;
   isSyncing: boolean;
   lastSyncedAt: string | null;
   authError?: string | null;
@@ -40,10 +38,7 @@ interface ProfileViewProps {
   onSignOut: () => void;
   onManualSync: () => void;
   onSyncLocalToCloud?: () => void;
-  onSetPin: (
-    pin: string | null,
-    recovery?: { question: string; answer: string } | null
-  ) => Promise<void>;
+  onSetPin: (pin: string | null) => Promise<void>;
   onLockNow: () => void;
   onDeleteAccount: () => void;
   onSaveProfile: (profile: UserProfile, dashboardCurrency: CurrencyCode) => void;
@@ -79,7 +74,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   state,
   authUser,
   hasPin,
-  pinRecoveryQuestion,
   isSyncing,
   lastSyncedAt,
   authError,
@@ -124,14 +118,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(state.profile.notificationPrefs);
   const [savedIndicator, setSavedIndicator] = useState(false);
 
-  // PIN form
+  // PIN form (4-digit only)
   const [newPin, setNewPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
-  const [pinFormError, setPinFormError] = useState('');
-  const [recoveryQuestion, setRecoveryQuestion] = useState(
-    pinRecoveryQuestion || RECOVERY_QUESTIONS[0]
-  );
-  const [recoveryAnswer, setRecoveryAnswer] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -662,107 +650,37 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
             <p className="text-xs text-slate-600">
               {hasPin
-                ? 'PIN lock is active on this device. Enter a new 4–6 digit PIN to change it, or remove it.'
-                : 'Protect your private financial data on this device with a 4–6 digit PIN.'}
+                ? 'PIN lock is active on this device. Enter a new 4-digit PIN to change it, or remove it.'
+                : 'Protect your private financial data on this device with a 4-digit PIN.'}
             </p>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="flex gap-2">
               <input
                 type="password"
                 inputMode="numeric"
-                maxLength={6}
+                pattern="\d{4}"
+                maxLength={4}
                 value={newPin}
-                onChange={(e) => {
-                  setPinFormError('');
-                  setNewPin(e.target.value.replace(/\D/g, ''));
-                }}
-                placeholder="New PIN (4–6)"
-                className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm"
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="4-digit PIN"
+                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm tracking-[0.25em]"
               />
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={6}
-                value={confirmPin}
-                onChange={(e) => {
-                  setPinFormError('');
-                  setConfirmPin(e.target.value.replace(/\D/g, ''));
+              <button
+                type="button"
+                disabled={pinBusy || newPin.length !== 4}
+                onClick={async () => {
+                  setPinBusy(true);
+                  try {
+                    await onSetPin(newPin);
+                    setNewPin('');
+                  } finally {
+                    setPinBusy(false);
+                  }
                 }}
-                placeholder="Confirm PIN"
-                className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-slate-200 font-num text-sm"
-              />
-            </div>
-
-            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-[#0B1F3A]">
-                  Recovery Question (Optional)
-                </span>
-                {pinRecoveryQuestion && (
-                  <span className="text-[10px] font-semibold text-emerald-700">Saved</span>
-                )}
-              </div>
-              <select
-                value={recoveryQuestion}
-                onChange={(e) => setRecoveryQuestion(e.target.value)}
-                className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-[#0B1F3A]"
+                className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#0B1F3A] disabled:bg-slate-300 text-white text-xs font-bold whitespace-nowrap"
               >
-                {RECOVERY_QUESTIONS.map((q) => (
-                  <option key={q} value={q}>
-                    {q}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={recoveryAnswer}
-                onChange={(e) => {
-                  setPinFormError('');
-                  setRecoveryAnswer(e.target.value);
-                }}
-                placeholder={
-                  pinRecoveryQuestion
-                    ? 'Enter new answer to update recovery'
-                    : 'Your secret answer (to reset forgotten PIN)'
-                }
-                className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-[#0B1F3A]"
-              />
-              <p className="text-[10px] text-slate-500">
-                {authUser
-                  ? 'Resets a forgotten PIN without deleting data. Google account verification is also enabled.'
-                  : 'Lets you reset a forgotten PIN on this device without deleting your saved data.'}
-              </p>
+                {hasPin ? 'Change PIN' : 'Set PIN'}
+              </button>
             </div>
-
-            {pinFormError && (
-              <p className="text-xs font-semibold text-red-600">{pinFormError}</p>
-            )}
-
-            <button
-              type="button"
-              disabled={pinBusy || newPin.length < 4}
-              onClick={async () => {
-                if (newPin !== confirmPin) {
-                  setPinFormError('PIN and Confirm PIN do not match.');
-                  return;
-                }
-                setPinBusy(true);
-                setPinFormError('');
-                try {
-                  const recoveryPayload = recoveryAnswer.trim()
-                    ? { question: recoveryQuestion, answer: recoveryAnswer.trim() }
-                    : undefined;
-                  await onSetPin(newPin, recoveryPayload);
-                  setNewPin('');
-                  setConfirmPin('');
-                  setRecoveryAnswer('');
-                } finally {
-                  setPinBusy(false);
-                }
-              }}
-              className="w-full min-h-[44px] px-4 py-2 rounded-2xl bg-[#0B1F3A] disabled:bg-slate-300 text-white text-xs font-bold"
-            >
-              {hasPin ? 'Update PIN' : 'Set PIN'}
-            </button>
 
             {hasPin && (
               <button
@@ -771,8 +689,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onClick={async () => {
                   setPinBusy(true);
                   try {
-                    await onSetPin(null, null);
-                    setRecoveryAnswer('');
+                    await onSetPin(null);
                   } finally {
                     setPinBusy(false);
                   }

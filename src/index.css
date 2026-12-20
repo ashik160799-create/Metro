@@ -12,10 +12,27 @@
     color: #0B1F3A;
     background-color: #F8FAFC;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    overscroll-behavior-y: none;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+  }
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs on touch devices */
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 767px) {
+    input, select, textarea {
+      font-size: 16px;
+    }
   }
 }
 
@@ -26,6 +43,15 @@
 .font-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.px-safe {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
 }
 
 .pb-safe {

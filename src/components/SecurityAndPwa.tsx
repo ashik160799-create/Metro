@@ -15,41 +15,8 @@ import { BRAND_NAME, BRAND_TAGLINE, BrandLogoMark } from './BrandLogo';
 
 export const LOCAL_PIN_HASH_KEY = 'my_finance_local_pin_hash_v1';
 
-export interface PinRecoveryConfig {
-  question: string;
-  answerHash: string;
-}
-
-export const RECOVERY_QUESTIONS = [
-  'What was the name of your first school?',
-  'What city were you born in?',
-  "What is your mother's maiden name?",
-  'What was the name of your childhood pet?',
-  'What is your favorite food?',
-];
-
 export function getLocalPinKey(uid?: string | null): string {
   return uid ? `my_finance_local_pin_u_${uid}_v1` : LOCAL_PIN_HASH_KEY;
-}
-
-export function getLocalPinRecoveryKey(uid?: string | null): string {
-  return uid
-    ? `my_finance_local_pin_recovery_u_${uid}_v1`
-    : 'my_finance_local_pin_recovery_v1';
-}
-
-export function readPinRecoveryConfig(uid?: string | null): PinRecoveryConfig | null {
-  try {
-    const raw = localStorage.getItem(getLocalPinRecoveryKey(uid));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PinRecoveryConfig>;
-    if (typeof parsed.question === 'string' && typeof parsed.answerHash === 'string' && parsed.question.trim()) {
-      return { question: parsed.question.trim(), answerHash: parsed.answerHash };
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 export async function hashPinLocally(pin: string): Promise<string> {
@@ -60,42 +27,28 @@ export async function hashPinLocally(pin: string): Promise<string> {
     .join('');
 }
 
-export async function hashRecoveryAnswer(answer: string): Promise<string> {
-  const normalized = answer.trim().toLowerCase().replace(/\s+/g, ' ');
-  const data = new TextEncoder().encode(`myfinance-recovery-v1:${normalized}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
 interface PinLockOverlayProps {
   authUserEmail?: string | null;
-  recoveryQuestion?: string | null;
   onVerify: (pin: string) => Promise<boolean>;
   onRecoverWithGoogle?: () => Promise<{ ok: boolean; error?: string }>;
-  onRecoverWithQuestion?: (answer: string) => Promise<boolean>;
   onUnlocked: () => void;
 }
 
 export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
   authUserEmail,
-  recoveryQuestion,
   onVerify,
   onRecoverWithGoogle,
-  onRecoverWithQuestion,
   onUnlocked,
 }) => {
   const [mode, setMode] = useState<'pin' | 'forgot'>('pin');
   const [pin, setPin] = useState('');
-  const [recoveryAnswer, setRecoveryAnswer] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!/^\d{4,6}$/.test(pin)) {
-      setError('Enter your 4 to 6 digit PIN.');
+    if (!/^\d{4}$/.test(pin)) {
+      setError('Enter your 4-digit PIN.');
       return;
     }
     setChecking(true);
@@ -133,35 +86,11 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
     }
   };
 
-  const handleQuestionRecovery = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onRecoverWithQuestion) return;
-    if (!recoveryAnswer.trim()) {
-      setError('Enter your recovery answer.');
-      return;
-    }
-    setChecking(true);
-    setError('');
-    try {
-      const ok = await onRecoverWithQuestion(recoveryAnswer);
-      if (ok) {
-        onUnlocked();
-      } else {
-        setError('Incorrect answer. Please try again.');
-        setRecoveryAnswer('');
-      }
-    } catch {
-      setError('Unable to verify answer. Try again.');
-    } finally {
-      setChecking(false);
-    }
-  };
-
-  const hasRecoveryMethod = Boolean((authUserEmail && onRecoverWithGoogle) || (recoveryQuestion && onRecoverWithQuestion));
+  const hasGoogleRecovery = Boolean(authUserEmail && onRecoverWithGoogle);
 
   return (
-    <div className="fixed inset-0 z-[70] bg-[#0B1F3A] flex items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl space-y-5 text-center">
+    <div className="fixed inset-0 z-[70] bg-[#0B1F3A] flex items-center justify-center p-4 pt-safe pb-safe px-safe overflow-y-auto">
+      <div className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl space-y-5 text-center my-auto">
         <div className="flex flex-col items-center gap-2">
           <BrandLogoMark size={64} className="drop-shadow-md" />
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
@@ -174,16 +103,16 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
           <>
             <div>
               <h1 className="text-xl font-bold text-[#0B1F3A]">{BRAND_NAME} Locked</h1>
-              <p className="text-xs text-slate-600 mt-1">Enter your PIN to unlock your personal finances.</p>
+              <p className="text-xs text-slate-600 mt-1">Enter your 4-digit PIN to unlock.</p>
             </div>
             <form onSubmit={handleSubmit} className="space-y-3">
               <input
                 type="password"
                 inputMode="numeric"
-                pattern="\d{4,6}"
-                maxLength={6}
+                pattern="\d{4}"
+                maxLength={4}
                 value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="••••"
                 autoFocus
                 className="w-full min-h-[52px] text-center tracking-[0.5em] font-num text-2xl font-bold rounded-2xl border border-slate-200 text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
@@ -191,7 +120,7 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
               {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
               <button
                 type="submit"
-                disabled={checking || pin.length < 4}
+                disabled={checking || pin.length !== 4}
                 className="w-full min-h-[48px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-sm font-bold"
               >
                 {checking ? 'Checking...' : 'Unlock'}
@@ -217,61 +146,28 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
               </p>
             </div>
 
-            {authUserEmail && onRecoverWithGoogle && (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  disabled={checking}
-                  onClick={() => void handleGoogleRecovery()}
-                  className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 disabled:bg-slate-300 text-white text-sm font-bold flex flex-col items-center justify-center"
-                >
-                  <span>{checking ? 'Verifying...' : 'Verify with Google'}</span>
-                  <span className="text-[10px] font-medium text-emerald-300 truncate max-w-full">
-                    {authUserEmail}
-                  </span>
-                </button>
-              </div>
-            )}
-
-            {recoveryQuestion && onRecoverWithQuestion && (
-              <form onSubmit={handleQuestionRecovery} className="space-y-2.5 pt-1">
-                {authUserEmail && (
-                  <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                    <div className="h-px flex-1 bg-slate-200" />
-                    <span>OR</span>
-                    <div className="h-px flex-1 bg-slate-200" />
-                  </div>
-                )}
-                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-2">
-                  <p className="text-xs font-bold text-[#0B1F3A]">{recoveryQuestion}</p>
-                  <input
-                    type="text"
-                    value={recoveryAnswer}
-                    onChange={(e) => setRecoveryAnswer(e.target.value)}
-                    placeholder="Enter your answer"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
-                  />
-                  <button
-                    type="submit"
-                    disabled={checking || !recoveryAnswer.trim()}
-                    className="w-full min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-bold"
-                  >
-                    {checking ? 'Checking...' : 'Verify Answer & Reset PIN'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {!hasRecoveryMethod && (
+            {hasGoogleRecovery ? (
+              <button
+                type="button"
+                disabled={checking}
+                onClick={() => void handleGoogleRecovery()}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 disabled:bg-slate-300 text-white text-sm font-bold flex flex-col items-center justify-center"
+              >
+                <span>{checking ? 'Verifying...' : 'Verify with Google'}</span>
+                <span className="text-[10px] font-medium text-emerald-300 truncate max-w-full">
+                  {authUserEmail}
+                </span>
+              </button>
+            ) : (
               <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 space-y-1.5 leading-relaxed">
-                <p className="font-bold">No recovery method is set for this Guest PIN.</p>
+                <p className="font-bold">No Google account is signed in for this Guest PIN.</p>
                 <p>
-                  To protect your privacy, a forgotten local PIN cannot be bypassed without verification. Your data stays untouched on this device:
+                  To protect your privacy, a forgotten Guest PIN cannot be bypassed without verification. Your data stays untouched on this device:
                 </p>
                 <p>
-                  1. Try any 4–6 digit PIN you may have entered.<br />
+                  1. Try your 4-digit PIN again.<br />
                   2. If you saved a JSON backup file, you can restore it in a fresh browser.<br />
-                  3. Once unlocked, add a <strong>Recovery Question</strong> or <strong>Sign in with Google</strong> in Settings so you can always reset your PIN safely.
+                  3. Sign in with Google in Settings once unlocked so Google verification can reset a forgotten PIN safely.
                 </p>
               </div>
             )}
@@ -282,7 +178,6 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
               type="button"
               onClick={() => {
                 setError('');
-                setRecoveryAnswer('');
                 setMode('pin');
               }}
               className="w-full min-h-[40px] text-xs font-bold text-slate-600 hover:text-[#0B1F3A]"
@@ -319,7 +214,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[82vh] flex flex-col overflow-hidden">
+      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[85dvh] pb-safe flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-emerald-700" />
@@ -514,7 +409,7 @@ export const OfflineBanner: React.FC = () => {
   return (
     <div
       role="status"
-      className="fixed bottom-20 lg:bottom-6 left-4 z-50 flex items-center gap-2 rounded-2xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-lg"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 left-4 right-4 sm:right-auto z-50 flex items-center gap-2 rounded-2xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-lg"
     >
       <WifiOff className="w-4 h-4 shrink-0" />
       <span>Offline Mode — Changes saved locally &amp; will sync when online.</span>

@@ -102,7 +102,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Core 6 Dashboard Cards */}
       <section
-        className="grid grid-cols-2 gap-3 sm:gap-4"
+        className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4"
         aria-label="Core financial figures"
       >
         {/* 1. Total Assets */}
@@ -115,7 +115,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs font-semibold text-slate-600">Total Assets</span>
             <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
           </div>
-          <p className="font-num text-[15px] sm:text-xl md:text-2xl font-extrabold text-emerald-700 mt-2 tracking-tight whitespace-nowrap leading-tight">
+          <p className="font-num text-[clamp(14px,3.6vw,22px)] sm:text-xl xl:text-2xl font-extrabold text-emerald-700 mt-2 tracking-tight truncate leading-tight">
             {formatMoney(snapshot.totalAssets, dashCurr, state.currencies, {
               hideDecimalsIfWhole: true,
             })}
@@ -133,7 +133,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs font-semibold text-slate-600">Total Liabilities</span>
             <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
           </div>
-          <p className="font-num text-[15px] sm:text-xl md:text-2xl font-extrabold text-red-600 mt-2 tracking-tight whitespace-nowrap leading-tight">
+          <p className="font-num text-[clamp(14px,3.6vw,22px)] sm:text-xl xl:text-2xl font-extrabold text-red-600 mt-2 tracking-tight truncate leading-tight">
             {formatMoney(snapshot.totalLiabilities, dashCurr, state.currencies, {
               hideDecimalsIfWhole: true,
             })}
@@ -154,7 +154,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs font-semibold text-slate-600">Monthly Salary</span>
             <Banknote className="w-4 h-4 text-emerald-600 shrink-0" />
           </div>
-          <p className="font-num text-[15px] sm:text-xl md:text-2xl font-extrabold text-emerald-700 mt-2 tracking-tight whitespace-nowrap leading-tight">
+          <p className="font-num text-[clamp(14px,3.6vw,22px)] sm:text-xl xl:text-2xl font-extrabold text-emerald-700 mt-2 tracking-tight truncate leading-tight">
             {formatMoney(monthlySalary, dashCurr, state.currencies, {
               hideDecimalsIfWhole: true,
             })}
@@ -181,7 +181,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs font-semibold text-slate-600">Monthly Total Expenses</span>
             <Receipt className="w-4 h-4 text-red-600 shrink-0" />
           </div>
-          <p className="font-num text-[15px] sm:text-xl md:text-2xl font-extrabold text-red-600 mt-2 tracking-tight whitespace-nowrap leading-tight">
+          <p className="font-num text-[clamp(14px,3.6vw,22px)] sm:text-xl xl:text-2xl font-extrabold text-red-600 mt-2 tracking-tight truncate leading-tight">
             {formatMoney(monthlyExpenses, dashCurr, state.currencies, {
               hideDecimalsIfWhole: true,
             })}
@@ -222,7 +222,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs font-semibold text-slate-600">Monthly Total EMI</span>
             <CalendarCheck className="w-4 h-4 text-[#0B1F3A] shrink-0" />
           </div>
-          <p className="font-num text-[15px] sm:text-xl md:text-2xl font-extrabold text-[#0B1F3A] mt-2 tracking-tight whitespace-nowrap leading-tight">
+          <p className="font-num text-[clamp(14px,3.6vw,22px)] sm:text-xl xl:text-2xl font-extrabold text-[#0B1F3A] mt-2 tracking-tight truncate leading-tight">
             {formatMoney(monthlyEmiTotal, dashCurr, state.currencies, {
               hideDecimalsIfWhole: true,
             })}
@@ -255,7 +255,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             />
           </div>
           <p
-            className={`font-num text-[15px] sm:text-xl md:text-2xl font-extrabold mt-2 tracking-tight whitespace-nowrap leading-tight ${
+            className={`font-num text-[clamp(14px,3.6vw,22px)] sm:text-xl xl:text-2xl font-extrabold mt-2 tracking-tight truncate leading-tight ${
               saveBalance >= 0 ? 'text-emerald-700' : 'text-red-600'
             }`}
           >

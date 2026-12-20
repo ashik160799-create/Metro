@@ -53,7 +53,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       role="status"
       aria-label={`Opening ${BRAND_NAME}`}
       onClick={handleSkip}
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 select-none cursor-pointer bg-[#0B1F3A] transition-all duration-400 ease-out ${
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center px-safe pt-safe pb-safe select-none cursor-pointer bg-[#0B1F3A] transition-all duration-400 ease-out ${
         phase === 'exit'
           ? 'opacity-0 scale-[1.03] pointer-events-none'
           : 'opacity-100 scale-100'

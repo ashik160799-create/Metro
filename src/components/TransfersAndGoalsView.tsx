@@ -201,7 +201,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
             if (e.target === e.currentTarget) setModalOpen(false);
           }}
         >
-          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl p-5 space-y-4 max-h-[92vh] overflow-y-auto">
+          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl p-5 space-y-4 max-h-[92dvh] pb-safe overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold text-[#0B1F3A]">Record Money Transfer</h2>
               <button

@@ -41,14 +41,11 @@ import { ReportsView } from './components/ReportsView';
 import { SavingsView } from './components/SavingsView';
 import {
   getLocalPinKey,
-  getLocalPinRecoveryKey,
   hashPinLocally,
-  hashRecoveryAnswer,
   NotificationsModal,
   OfflineBanner,
   PinLockOverlay,
   PWAInstallButton,
-  readPinRecoveryConfig,
 } from './components/SecurityAndPwa';
 import { TransactionsView } from './components/TransactionsView';
 import { GoalsView, TransfersView } from './components/TransfersAndGoalsView';
@@ -170,9 +167,6 @@ export default function App() {
 
   // Security PIN Lock & Notifications
   const [hasPin, setHasPin] = useState<boolean>(() => Boolean(localStorage.getItem(getLocalPinKey(null))));
-  const [pinRecoveryQuestion, setPinRecoveryQuestion] = useState<string | null>(
-    () => readPinRecoveryConfig(null)?.question || null
-  );
   const [isLocked, setIsLocked] = useState<boolean>(() =>
     Boolean(localStorage.getItem(getLocalPinKey(null)))
   );
@@ -290,7 +284,6 @@ export default function App() {
         setLastSyncedAt(null);
         const guestHasPin = Boolean(localStorage.getItem(getLocalPinKey(null)));
         setHasPin(guestHasPin);
-        setPinRecoveryQuestion(readPinRecoveryConfig(null)?.question || null);
         setIsLocked(guestHasPin);
         if (prevUid !== null) {
           skipNextLocalSaveRef.current = true;
@@ -308,7 +301,6 @@ export default function App() {
       setActiveStorageUid(user.uid);
       const userLocalPin = Boolean(localStorage.getItem(getLocalPinKey(user.uid)));
       setHasPin(userLocalPin);
-      setPinRecoveryQuestion(readPinRecoveryConfig(user.uid)?.question || null);
       setIsLocked(userLocalPin);
 
       const guestHasData = hasStoredFinanceState(null);
@@ -536,33 +528,15 @@ export default function App() {
     showToast('Signed out.');
   };
 
-  const handleSetPin = async (
-    pin: string | null,
-    recovery?: { question: string; answer: string } | null
-  ) => {
-    const uid = activeStorageUidRef.current;
-    const pinKey = getLocalPinKey(uid);
-    const recoveryKey = getLocalPinRecoveryKey(uid);
+  const handleSetPin = async (pin: string | null) => {
+    const pinKey = getLocalPinKey(activeStorageUidRef.current);
     if (pin) {
       const localHash = await hashPinLocally(pin);
       localStorage.setItem(pinKey, localHash);
       setHasPin(true);
-      if (recovery && recovery.question.trim() && recovery.answer.trim()) {
-        const answerHash = await hashRecoveryAnswer(recovery.answer);
-        localStorage.setItem(
-          recoveryKey,
-          JSON.stringify({ question: recovery.question.trim(), answerHash })
-        );
-        setPinRecoveryQuestion(recovery.question.trim());
-      } else if (recovery === null) {
-        localStorage.removeItem(recoveryKey);
-        setPinRecoveryQuestion(null);
-      }
     } else {
       localStorage.removeItem(pinKey);
-      localStorage.removeItem(recoveryKey);
       setHasPin(false);
-      setPinRecoveryQuestion(null);
     }
     if (auth.currentUser && navigator.onLine) {
       try {
@@ -601,22 +575,12 @@ export default function App() {
   const handleRecoverPinWithGoogle = async (): Promise<{ ok: boolean; error?: string }> => {
     try {
       await reauthenticateWithGoogle();
-      await handleSetPin(null, null);
+      await handleSetPin(null);
       showToast('PIN reset safely. All your financial data is untouched.');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: getAuthErrorMessage(err) };
     }
-  };
-
-  const handleRecoverPinWithQuestion = async (answer: string): Promise<boolean> => {
-    const config = readPinRecoveryConfig(activeStorageUidRef.current);
-    if (!config) return false;
-    const candidate = await hashRecoveryAnswer(answer);
-    if (candidate !== config.answerHash) return false;
-    await handleSetPin(null, null);
-    showToast('PIN reset safely. All your financial data is untouched.');
-    return true;
   };
 
   const handleDeleteCloudAccount = () => {
@@ -1660,10 +1624,8 @@ export default function App() {
       <>
         <PinLockOverlay
           authUserEmail={authUser?.email || null}
-          recoveryQuestion={pinRecoveryQuestion}
           onVerify={handleVerifyPin}
           onRecoverWithGoogle={authUser ? handleRecoverPinWithGoogle : undefined}
-          onRecoverWithQuestion={pinRecoveryQuestion ? handleRecoverPinWithQuestion : undefined}
           onUnlocked={() => setIsLocked(false)}
         />
         {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
@@ -1729,9 +1691,9 @@ export default function App() {
   const unreadAlertsCount = snapshot.alerts.length;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-[#0B1F3A] flex">
+    <div className="min-h-dvh bg-slate-50 text-[#0B1F3A] flex">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
+      <aside className="hidden lg:flex lg:flex-col lg:w-60 xl:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-slate-200 z-30 pt-safe pb-safe">
         <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100">
           <button
             type="button"
@@ -1807,9 +1769,10 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Compact Mobile Sticky Header (52px) */}
-        <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between gap-2">
+      <div className="flex-1 lg:pl-60 xl:pl-64 flex flex-col min-w-0">
+        {/* Compact Mobile Sticky Header (52px + safe top inset for iOS notch/Dynamic Island) */}
+        <header className="lg:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 pt-safe px-safe">
+          <div className="h-[52px] flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setActiveNav('dashboard')}
@@ -1847,10 +1810,11 @@ export default function App() {
               {getInitials(state.profile.fullName)}
             </button>
           </div>
+          </div>
         </header>
 
         {/* Scrollable Workspace */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-24 lg:pb-10 space-y-5">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-safe sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-10 space-y-5">
           {activeNav !== 'currencies' && activeNav !== 'profile' && (
             <MonthSelector
               selectedMonth={state.selectedMonth}
@@ -2130,7 +2094,6 @@ export default function App() {
               state={state}
               authUser={authUser}
               hasPin={hasPin}
-              pinRecoveryQuestion={pinRecoveryQuestion}
               isSyncing={isSyncing}
               lastSyncedAt={lastSyncedAt}
               authError={authError}
@@ -2169,10 +2132,10 @@ export default function App() {
 
       {/* Mobile Fixed 5-Item Bottom Navigation Bar (Home, Transactions, Loans, Reports, Profile) */}
       <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe px-safe"
         aria-label="Mobile navigation"
       >
-        <div className="grid grid-cols-5 h-[58px] items-stretch">
+        <div className="grid grid-cols-5 h-[58px] items-stretch max-w-xl mx-auto">
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
             const active =
@@ -2271,7 +2234,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-50 bg-[#0B1F3A] text-white px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 text-sm font-medium"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-50 bg-[#0B1F3A] text-white px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 text-sm font-medium"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toast}</span>

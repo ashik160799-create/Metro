@@ -22,7 +22,7 @@ export default defineConfig(() => {
           theme_color: '#0B1F3A',
           background_color: '#0B1F3A',
           display: 'standalone',
-          orientation: 'portrait',
+          orientation: 'any',
           dir: 'ltr',
           lang: 'en',
           categories: ['finance', 'productivity'],
