@@ -15,12 +15,12 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'MY FINANCE',
-          short_name: 'MY FINANCE',
+          name: 'Finance Buddy',
+          short_name: 'FinanceBuddy',
           description:
-            'Complete personal finance manager for income, expenses, loans, credit cards, bank accounts, savings, investments, and net worth.',
+            'Plan • Track • Save • Grow. Your Money. Your Control. Manage income, expenses, loans, credit cards, bank accounts, savings, investments, and net worth.',
           theme_color: '#0B1F3A',
-          background_color: '#FFFFFF',
+          background_color: '#0B1F3A',
           display: 'standalone',
           orientation: 'portrait',
           dir: 'ltr',

@@ -29,6 +29,8 @@ import { EmiPaymentsView } from './components/EmiPaymentsView';
 import { ExpensesView } from './components/ExpensesView';
 import { IncomeView } from './components/IncomeView';
 import { IntroScreen } from './components/IntroScreen';
+import { BRAND_NAME, BrandLogoMark } from './components/BrandLogo';
+import { SplashScreen } from './components/SplashScreen';
 import { InvestmentsView } from './components/InvestmentsView';
 import { LoanFormModal } from './components/LoanFormModal';
 import { LoansView } from './components/LoansView';
@@ -145,6 +147,8 @@ export default function App() {
     return initial.profile.showIntroOnStartup;
   });
   const [introIsPreview, setIntroIsPreview] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const handleSplashFinish = useCallback(() => setShowSplash(false), []);
 
   // Cloud Auth & Sync state
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
@@ -639,7 +643,7 @@ export default function App() {
     }
     setShowIntro(false);
     setIntroIsPreview(false);
-    showToast(`Welcome to MY FINANCE, ${fullName}!`);
+    showToast(`Welcome to ${BRAND_NAME}, ${fullName}!`);
   };
 
   // CRUD Handlers
@@ -1605,27 +1609,33 @@ export default function App() {
 
   if (isLocked && hasPin) {
     return (
-      <PinLockOverlay
-        onVerify={handleVerifyPin}
-        onUnlocked={() => setIsLocked(false)}
-      />
+      <>
+        <PinLockOverlay
+          onVerify={handleVerifyPin}
+          onUnlocked={() => setIsLocked(false)}
+        />
+        {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
+      </>
     );
   }
 
   if (showIntro) {
     return (
-      <IntroScreen
-        currencies={state.currencies}
-        initialProfile={state.profile}
-        initialCurrency={state.dashboardCurrency}
-        isPreview={introIsPreview}
-        onComplete={handleIntroComplete}
-        onSkip={() => {
-          setState((prev) => ({ ...prev, hasSeenIntro: true }));
-          setShowIntro(false);
-          setIntroIsPreview(false);
-        }}
-      />
+      <>
+        <IntroScreen
+          currencies={state.currencies}
+          initialProfile={state.profile}
+          initialCurrency={state.dashboardCurrency}
+          isPreview={introIsPreview}
+          onComplete={handleIntroComplete}
+          onSkip={() => {
+            setState((prev) => ({ ...prev, hasSeenIntro: true }));
+            setShowIntro(false);
+            setIntroIsPreview(false);
+          }}
+        />
+        {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
+      </>
     );
   }
 
@@ -1676,11 +1686,9 @@ export default function App() {
             onClick={() => setActiveNav('dashboard')}
             className="flex items-center gap-2.5 text-left"
           >
-            <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] text-white flex items-center justify-center shrink-0">
-              <Wallet className="w-4 h-4 text-emerald-400" />
-            </div>
+            <BrandLogoMark size={36} className="shrink-0" />
             <span className="font-display text-base font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap">
-              MY FINANCE
+              Finance <span className="text-emerald-600">Buddy</span>
             </span>
           </button>
 
@@ -1755,11 +1763,9 @@ export default function App() {
             onClick={() => setActiveNav('dashboard')}
             className="flex items-center gap-2 min-w-0 min-h-[44px]"
           >
-            <div className="w-7 h-7 rounded-lg bg-[#0B1F3A] text-white flex items-center justify-center shrink-0">
-              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
-            </div>
+            <BrandLogoMark size={30} className="shrink-0" />
             <span className="font-display text-sm font-extrabold tracking-tight text-[#0B1F3A] truncate whitespace-nowrap">
-              MY FINANCE
+              Finance <span className="text-emerald-600">Buddy</span>
             </span>
           </button>
 
@@ -2218,6 +2224,7 @@ export default function App() {
           <span>{toast}</span>
         </div>
       )}
+      {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
     </div>
   );
 }

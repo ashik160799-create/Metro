@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AppAlert } from '../types/finance';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { BRAND_NAME, BRAND_TAGLINE, BrandLogoMark } from './BrandLogo';
 
 export const LOCAL_PIN_HASH_KEY = 'my_finance_local_pin_hash_v1';
 
@@ -62,11 +63,15 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({ onVerify, onUnlo
   return (
     <div className="fixed inset-0 z-[70] bg-[#0B1F3A] flex items-center justify-center p-4">
       <div className="w-full max-w-sm bg-white rounded-3xl p-6 shadow-2xl space-y-5 text-center">
-        <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
-          <Lock className="w-7 h-7" />
+        <div className="flex flex-col items-center gap-2">
+          <BrandLogoMark size={64} className="drop-shadow-md" />
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+            <Lock className="w-3 h-3" />
+            {BRAND_TAGLINE}
+          </span>
         </div>
         <div>
-          <h1 className="text-xl font-bold text-[#0B1F3A]">MY FINANCE Locked</h1>
+          <h1 className="text-xl font-bold text-[#0B1F3A]">{BRAND_NAME} Locked</h1>
           <p className="text-xs text-slate-600 mt-1">Enter your PIN to unlock your personal finances.</p>
         </div>
         <form onSubmit={handleSubmit} className="space-y-3">
@@ -234,11 +239,11 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
             }}
           >
             <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl space-y-3">
-              <h3 className="text-base font-bold text-[#0B1F3A]">Install MY FINANCE on iOS</h3>
+              <h3 className="text-base font-bold text-[#0B1F3A]">Install {BRAND_NAME} on iOS</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
                 1. Tap the <strong>Share</strong> icon in Safari.<br />
                 2. Scroll down and tap <strong>Add to Home Screen</strong>.<br />
-                3. Tap <strong>Add</strong> to use MY FINANCE like a native mobile app.
+                3. Tap <strong>Add</strong> to use {BRAND_NAME} like a native mobile app.
               </p>
               <button
                 type="button"
@@ -275,7 +280,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
           }}
         >
           <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl space-y-3">
-            <h3 className="text-base font-bold text-[#0B1F3A]">Install MY FINANCE on Android</h3>
+            <h3 className="text-base font-bold text-[#0B1F3A]">Install {BRAND_NAME} on Android</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               <strong>Option 1 — Direct Install (Recommended)</strong>
               <br />

@@ -24,6 +24,7 @@ import { CurrencyCode, FinanceState, NotificationPrefs, UserProfile } from '../t
 import { formatMoney } from '../utils/currency';
 import { downloadJsonBackup, exportToExcel, exportToPdf } from '../utils/exportTools';
 import { formatMonthLabel, getBudgetMonthForSalaryDate } from '../utils/loanMath';
+import { BrandLogo } from './BrandLogo';
 
 interface ProfileViewProps {
   state: FinanceState;
@@ -595,7 +596,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </>
             ) : (
               <>
-                <p className="text-xs text-slate-600">
+                <div className="py-3 flex flex-col items-center">
+                  <BrandLogo size={64} layout="stacked" showTagline />
+                </div>
+                <p className="text-xs text-slate-600 text-center">
                   Sign in with Google to enable private cloud backup and cross-device sync for all your financial records.
                 </p>
                 {authError && (

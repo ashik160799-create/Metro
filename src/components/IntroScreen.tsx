@@ -6,9 +6,9 @@ import {
   ChevronLeft,
   Globe2,
   Landmark,
-  Wallet,
 } from 'lucide-react';
 import { CurrencyCode, CurrencyInfo, UserProfile } from '../types/finance';
+import { BRAND_NAME, BrandLogo } from './BrandLogo';
 
 interface IntroScreenProps {
   currencies: CurrencyInfo[];
@@ -61,7 +61,7 @@ export const IntroScreen: React.FC<IntroScreenProps> = ({
   const handleFinish = (e: React.FormEvent) => {
     e.preventDefault();
     onComplete({
-      fullName: fullName.trim() || initialProfile.fullName || 'Finance Manager User',
+      fullName: fullName.trim() || initialProfile.fullName || `${BRAND_NAME} User`,
       dashboardCurrency,
       mode: startMode,
     });
@@ -71,14 +71,7 @@ export const IntroScreen: React.FC<IntroScreenProps> = ({
     <div className="min-h-screen bg-white text-[#0B1F3A] flex flex-col justify-between">
       {/* Clean Header */}
       <header className="w-full max-w-4xl mx-auto px-5 sm:px-8 pt-6 pb-2 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-2xl bg-[#0B1F3A] text-white flex items-center justify-center shrink-0">
-            <Wallet className="w-5 h-5 text-emerald-400" />
-          </div>
-          <span className="font-display text-base font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap">
-            My Finance Manager
-          </span>
-        </div>
+        <BrandLogo size={40} showTagline />
 
         <button
           type="button"
