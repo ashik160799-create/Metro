@@ -606,39 +606,53 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         ) : (
           <div className="divide-y divide-slate-100">
             {filteredExpenses.map((entry) => (
-              <div key={entry.id} className="p-4 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-bold text-[#0B1F3A] truncate">{entry.description}</p>
-                    {entry.isRecurring && <Repeat className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
-                    {entry.receiptName && <Paperclip className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+              <div
+                key={entry.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <p className="text-sm font-bold text-[#0B1F3A] break-words">
+                      {entry.description}
+                    </p>
+                    {entry.isRecurring && (
+                      <Repeat
+                        className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                        aria-label="Recurring monthly"
+                      />
+                    )}
+                    {entry.receiptName && (
+                      <Paperclip className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    )}
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
                     {entry.date} · {entry.category}
                     {entry.paymentMethod ? ` · ${entry.paymentMethod}` : ''}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <p className="font-num text-sm sm:text-base font-bold text-red-600 text-right">
+                <div className="flex items-center justify-between sm:justify-end gap-2 pt-1 sm:pt-0 border-t border-slate-100/80 sm:border-t-0 shrink-0">
+                  <p className="font-num text-sm sm:text-base font-bold text-red-600 whitespace-nowrap">
                     -{formatDualMoney(entry.amount, entry.currency, dashCurr, state.currencies)}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(entry)}
-                    aria-label={`Edit ${entry.description}`}
-                    className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteExpense(entry)}
-                    aria-label={`Delete ${entry.description}`}
-                    className="w-9 h-9 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(entry)}
+                      aria-label={`Edit ${entry.description}`}
+                      className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteExpense(entry)}
+                      aria-label={`Delete ${entry.description}`}
+                      className="w-9 h-9 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

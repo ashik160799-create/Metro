@@ -1326,7 +1326,7 @@ export function computeFinancialSnapshot(state: FinanceState): FinancialSnapshot
     .filter((s) => s.status === 'pending')
     .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate));
   const salaryPayDay = Math.min(31, Math.max(1, state.profile.salaryPayDay || 26));
-  const allocateNext = state.profile.allocateSalaryToNextMonth !== false;
+  const allocateNext = state.profile.allocateSalaryToNextMonth === true;
   const profileSalaryAmount = Math.max(0, Number(state.profile.expectedMonthlySalary) || 0);
   const profileSalaryCurrency = state.profile.salaryCurrency || dashCurr;
 

@@ -290,20 +290,23 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
           </div>
           <div className="divide-y divide-slate-100">
             {recentContribs.map((c) => (
-              <div key={c.id} className="p-4 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold text-[#0B1F3A]">
+              <div
+                key={c.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-[#0B1F3A] break-words">
                     {c.txType === 'contribution' ? 'Added to' : 'Withdrew from'}{' '}
                     {goalMap.get(c.goalId) || 'Savings'}
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
                     {c.date}
                     {c.notes ? ` · ${c.notes}` : ''}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between sm:justify-end gap-2 pt-1 sm:pt-0 border-t border-slate-100/80 sm:border-t-0 shrink-0">
                   <span
-                    className={`font-num text-sm font-bold ${
+                    className={`font-num text-sm font-bold whitespace-nowrap ${
                       c.txType === 'contribution' ? 'text-emerald-700' : 'text-red-600'
                     }`}
                   >
@@ -313,7 +316,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeleteContribution(c)}
-                    className="w-8 h-8 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center"
+                    className="w-8 h-8 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

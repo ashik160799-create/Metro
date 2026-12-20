@@ -108,7 +108,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   );
   const [salaryAccountId, setSalaryAccountId] = useState(state.profile.salaryAccountId || '');
   const [allocateSalaryToNextMonth, setAllocateSalaryToNextMonth] = useState(
-    state.profile.allocateSalaryToNextMonth !== false
+    state.profile.allocateSalaryToNextMonth === true
   );
   const [newCategoryName, setNewCategoryName] = useState('');
   const [monthlySavingsGoal, setMonthlySavingsGoal] = useState(
@@ -136,7 +136,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     );
     setSalaryCurrency(state.profile.salaryCurrency || state.dashboardCurrency);
     setSalaryAccountId(state.profile.salaryAccountId || '');
-    setAllocateSalaryToNextMonth(state.profile.allocateSalaryToNextMonth !== false);
+    setAllocateSalaryToNextMonth(state.profile.allocateSalaryToNextMonth === true);
     setMonthlySavingsGoal(String(state.profile.monthlySavingsGoal || 0));
     setNotifPrefs(state.profile.notificationPrefs);
   }, [state.profile, state.dashboardCurrency]);
@@ -189,12 +189,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-[#0B1F3A]">Profile &amp; Settings</h1>
-        <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-          Manage your profile, cloud sync, PIN lock, notification preferences, and backups.
-        </p>
-      </div>
+      <h1 className="text-xl sm:text-2xl font-bold text-[#0B1F3A]">Profile &amp; Settings</h1>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Personal Details & Notification Preferences */}

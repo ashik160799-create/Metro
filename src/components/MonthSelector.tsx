@@ -55,15 +55,19 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
   };
 
   return (
-    <div className="flex items-center justify-between gap-1.5 sm:gap-2 bg-white border border-slate-200 rounded-2xl px-1.5 py-2 sm:px-4 max-w-full">
-      <div className="relative flex items-center gap-0.5 sm:gap-1 min-w-0 flex-1" ref={containerRef}>
+    <div className="flex items-center gap-2 max-w-full">
+      {/* Month & Year Stepper Pill */}
+      <div
+        className="relative flex items-center justify-between flex-1 min-w-0 bg-white border border-slate-200/90 rounded-2xl p-1 shadow-[0_1px_2px_rgba(11,31,58,0.04)]"
+        ref={containerRef}
+      >
         <button
           type="button"
           onClick={() => onChangeMonth(addMonthsToMonthKey(selectedMonth, -1))}
-          className="min-h-[40px] min-w-[34px] sm:min-h-[42px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all shrink-0"
+          className="h-10 w-10 flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all shrink-0"
           aria-label="Previous month"
         >
-          <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+          <ChevronLeft className="w-4 h-4" />
         </button>
 
         <button
@@ -71,20 +75,15 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
           onClick={() => setPickerOpen((o) => !o)}
           aria-expanded={pickerOpen}
           aria-label="Choose month and year"
-          className="min-h-[40px] sm:min-h-[42px] flex items-center gap-1.5 sm:gap-2 px-1.5 sm:px-2.5 py-1.5 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer min-w-0"
+          className="h-10 flex-1 flex items-center justify-center gap-2 px-2 rounded-xl hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer min-w-0"
         >
-          <Calendar className="w-4 h-4 text-emerald-700 shrink-0" />
-          <div className="text-left min-w-0">
-            <span className="block text-[13px] sm:text-base font-bold text-[#0B1F3A] leading-tight whitespace-nowrap truncate">
-              {formatMonthLabel(selectedMonth)}
-            </span>
-            <span className="hidden sm:block text-[11px] text-slate-500 leading-tight">
-              Monthly view only
-            </span>
-          </div>
+          <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span className="text-sm sm:text-[15px] font-extrabold text-[#0B1F3A] tracking-tight whitespace-nowrap truncate">
+            {formatMonthLabel(selectedMonth)}
+          </span>
           <ChevronDown
-            className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 shrink-0 transition-transform ${
-              pickerOpen ? 'rotate-180' : ''
+            className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+              pickerOpen ? 'rotate-180 text-emerald-600' : ''
             }`}
           />
         </button>
@@ -92,10 +91,10 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
         <button
           type="button"
           onClick={() => onChangeMonth(addMonthsToMonthKey(selectedMonth, 1))}
-          className="min-h-[40px] min-w-[34px] sm:min-h-[42px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all shrink-0"
+          className="h-10 w-10 flex items-center justify-center rounded-xl text-[#0B1F3A] hover:bg-slate-100 active:scale-95 transition-all shrink-0"
           aria-label="Next month"
         >
-          <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+          <ChevronRight className="w-4 h-4" />
         </button>
 
         {pickerOpen && (
@@ -156,18 +155,22 @@ export const MonthSelector: React.FC<MonthSelectorProps> = ({
         )}
       </div>
 
-      <select
-        value={dashboardCurrency}
-        onChange={(e) => onChangeCurrency(e.target.value)}
-        aria-label="Main display currency"
-        className="min-h-[40px] sm:min-h-[42px] px-2 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-bold text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-600 cursor-pointer shrink-0 max-w-[92px] sm:max-w-none"
-      >
-        {currencies.map((c) => (
-          <option key={c.code} value={c.code}>
-            {c.symbol && c.symbol !== c.code ? `${c.code} (${c.symbol})` : c.code}
-          </option>
-        ))}
-      </select>
+      {/* Crisp Currency Selector Pill */}
+      <div className="relative shrink-0">
+        <select
+          value={dashboardCurrency}
+          onChange={(e) => onChangeCurrency(e.target.value)}
+          aria-label="Main display currency"
+          className="h-12 appearance-none pl-3.5 pr-8 rounded-2xl bg-[#0B1F3A] hover:bg-slate-800 text-white text-xs sm:text-sm font-extrabold tracking-wide shadow-[0_1px_2px_rgba(11,31,58,0.12)] focus:outline-none focus:ring-2 focus:ring-emerald-500/40 cursor-pointer transition-colors"
+        >
+          {currencies.map((c) => (
+            <option key={c.code} value={c.code} className="bg-white text-[#0B1F3A]">
+              {c.code}
+            </option>
+          ))}
+        </select>
+        <ChevronDown className="w-3.5 h-3.5 text-emerald-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+      </div>
     </div>
   );
 };

@@ -71,7 +71,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openModalSignal]);
 
-  const allocateNext = state.profile.allocateSalaryToNextMonth !== false;
+  const allocateNext = state.profile.allocateSalaryToNextMonth === true;
   const payDayNum = Math.min(31, Math.max(1, state.profile.salaryPayDay || 26));
 
   const openAddModal = (initialType: IncomeType) => {
@@ -472,16 +472,23 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
         ) : (
           <div className="divide-y divide-slate-100">
             {monthEntries.map((entry) => (
-              <div key={entry.id} className="p-4 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-bold text-[#0B1F3A] truncate">{entry.title}</p>
+              <div
+                key={entry.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <p className="text-sm font-bold text-[#0B1F3A] break-words">{entry.title}</p>
                     {entry.isRecurring && (
-                      <Repeat className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-label="Recurring" />
+                      <Repeat
+                        className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                        aria-label="Recurring"
+                      />
                     )}
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {entry.receivedDate} · {entry.category || (entry.type === 'salary' ? 'Monthly Salary' : 'Other Income')}
+                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                    {entry.receivedDate} ·{' '}
+                    {entry.category || (entry.type === 'salary' ? 'Monthly Salary' : 'Other Income')}
                     {entry.accountId && accountMap.get(entry.accountId)
                       ? ` · ${accountMap.get(entry.accountId)}`
                       : ''}
@@ -494,26 +501,28 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <p className="font-num text-sm sm:text-base font-bold text-emerald-700 text-right">
+                <div className="flex items-center justify-between sm:justify-end gap-2 pt-1 sm:pt-0 border-t border-slate-100/80 sm:border-t-0 shrink-0">
+                  <p className="font-num text-sm sm:text-base font-bold text-emerald-700 whitespace-nowrap">
                     +{formatDualMoney(entry.totalAmount, entry.currency, dashCurr, state.currencies)}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(entry)}
-                    aria-label={`Edit ${entry.title}`}
-                    className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteIncome(entry)}
-                    aria-label={`Delete ${entry.title}`}
-                    className="w-9 h-9 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(entry)}
+                      aria-label={`Edit ${entry.title}`}
+                      className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500 flex items-center justify-center"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteIncome(entry)}
+                      aria-label={`Delete ${entry.title}`}
+                      className="w-9 h-9 rounded-xl hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

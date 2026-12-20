@@ -25,12 +25,12 @@ export const DEFAULT_EXPENSE_CATEGORIES: string[] = [
 ];
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  upcomingEmi: true,
-  overdueEmi: true,
-  creditCardDue: true,
-  budgetExceeded: true,
-  salaryReceived: true,
-  savingsProgress: true,
+  upcomingEmi: false,
+  overdueEmi: false,
+  creditCardDue: false,
+  budgetExceeded: false,
+  salaryReceived: false,
+  savingsProgress: false,
 };
 
 export const DEFAULT_PROFILE: UserProfile = {
@@ -44,7 +44,7 @@ export const DEFAULT_PROFILE: UserProfile = {
   showIntroOnStartup: false,
   expectedMonthlySalary: 0,
   salaryCurrency: 'AED',
-  allocateSalaryToNextMonth: true,
+  allocateSalaryToNextMonth: false,
   notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFS },
 };
 
@@ -548,7 +548,7 @@ export function normalizeFinanceState(parsed: Partial<FinanceState> | null | und
       allocateSalaryToNextMonth:
         typeof parsed.profile?.allocateSalaryToNextMonth === 'boolean'
           ? parsed.profile.allocateSalaryToNextMonth
-          : true,
+          : false,
       notificationPrefs: {
         ...DEFAULT_NOTIFICATION_PREFS,
         ...(parsed.profile?.notificationPrefs || {}),

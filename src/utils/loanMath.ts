@@ -290,7 +290,7 @@ export function getSalaryAllocationCutoffDay(salaryPayDay = 26): number {
  */
 export function getBudgetMonthForSalaryDate(
   dateStr: string,
-  allocateToNextMonth = true,
+  allocateToNextMonth = false,
   salaryPayDay = 26
 ): string {
   const baseMonth = getMonthKeyFromDate(dateStr);

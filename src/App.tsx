@@ -331,9 +331,13 @@ export default function App() {
 
         let cloudState: Partial<FinanceState> | null = fsData.exists ? fsData.state : null;
         let hasCloudData = Boolean(fsData.exists && fsData.state);
+        const fsRecordCount = cloudState
+          ? countUserRecords(normalizeFinanceState(cloudState))
+          : 0;
+        let loadedFromLegacyApi = false;
 
-        // If Firestore is empty, check legacy Express/PostgreSQL backend to migrate seamlessly
-        if (!hasCloudData) {
+        // If Firestore is missing OR empty (0 records), check Express/PostgreSQL backend to migrate seamlessly
+        if (!hasCloudData || fsRecordCount === 0) {
           try {
             const res = await authFetch('/api/finance/state');
             if (res.ok) {
@@ -345,8 +349,12 @@ export default function App() {
               if (activeStorageUidRef.current !== user.uid) return;
               if (apiData.hasPin) setHasPin(true);
               if (apiData.hasCloudData && apiData.state) {
-                cloudState = apiData.state;
-                hasCloudData = true;
+                const apiCount = countUserRecords(normalizeFinanceState(apiData.state));
+                if (!hasCloudData || apiCount > fsRecordCount) {
+                  cloudState = apiData.state;
+                  hasCloudData = true;
+                  loadedFromLegacyApi = true;
+                }
               }
             }
           } catch {
@@ -373,18 +381,25 @@ export default function App() {
           // Preserve offline edits made while disconnected by merging into cloud
           if (dirtyLocal && userHasOwnLocal) {
             nextState = mergeFinanceStates(userOwnLocalState, nextState);
+            skipNextLocalSaveRef.current = true;
             skipNextSyncRef.current = true;
             saveFinanceState(nextState, user.uid);
             setState(nextState);
             const ok = await syncToCloud(nextState, true);
             if (ok) showToast('Offline changes synced to Google.');
           } else {
+            skipNextLocalSaveRef.current = true;
             skipNextSyncRef.current = true;
             saveFinanceState(nextState, user.uid);
             setState(nextState);
+            markLocalDirty(user.uid, false);
             setLastSyncedAt(new Date().toISOString());
+            const loadedCount = countUserRecords(nextState);
+            if (loadedCount > 0) {
+              showToast(`Loaded ${loadedCount} saved records from your Google account.`);
+            }
             // Mirror legacy PostgreSQL data to Firestore if Firestore didn't have it yet
-            if (!fsData.exists) {
+            if (!fsData.exists || loadedFromLegacyApi) {
               void syncToCloud(nextState, true);
             }
           }
@@ -394,6 +409,7 @@ export default function App() {
             guestState && guestCount > 0
               ? mergeFinanceStates(userOwnLocalState, guestState)
               : userOwnLocalState;
+          skipNextLocalSaveRef.current = true;
           skipNextSyncRef.current = true;
           saveFinanceState(initialToSync, user.uid);
           setState(initialToSync);

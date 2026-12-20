@@ -220,12 +220,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     <div className="space-y-5">
       {/* Header + Export & Share Actions */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#0B1F3A]">Reports &amp; Analytics</h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-            Daily, weekly, monthly, yearly, and custom reports with PDF, CSV, Excel, and sharing.
-          </p>
-        </div>
+        <h1 className="text-xl sm:text-2xl font-bold text-[#0B1F3A]">Reports &amp; Analytics</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <button

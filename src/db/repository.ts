@@ -215,12 +215,12 @@ export async function loadUserFinanceState(
       return { hasCloudData: false, hasPin: Boolean(prof.pinHash), state: null };
     }
     const parsedNotif = {
-      upcomingEmi: true,
-      overdueEmi: true,
-      creditCardDue: true,
-      budgetExceeded: true,
-      salaryReceived: true,
-      savingsProgress: true,
+      upcomingEmi: false,
+      overdueEmi: false,
+      creditCardDue: false,
+      budgetExceeded: false,
+      salaryReceived: false,
+      savingsProgress: false,
       ...notifOnly,
     };
 
@@ -239,7 +239,7 @@ export async function loadUserFinanceState(
       allocateSalaryToNextMonth:
         typeof salaryCfg.allocateSalaryToNextMonth === 'boolean'
           ? salaryCfg.allocateSalaryToNextMonth
-          : true,
+          : false,
       notificationPrefs: parsedNotif,
     };
 
@@ -534,7 +534,7 @@ export async function saveUserFinanceState(uid: string, email: string, state: Fi
               allocateSalaryToNextMonth:
                 typeof state.profile.allocateSalaryToNextMonth === 'boolean'
                   ? state.profile.allocateSalaryToNextMonth
-                  : true,
+                  : false,
             },
           }),
           updatedAt: new Date(),
