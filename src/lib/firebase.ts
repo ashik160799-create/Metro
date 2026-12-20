@@ -3,6 +3,7 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  reauthenticateWithPopup,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -251,6 +252,20 @@ export async function signInWithGoogle() {
     }
     throw err;
   }
+}
+
+export async function reauthenticateWithGoogle() {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('No signed-in Google account found on this device.');
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await reauthenticateWithPopup(user, provider);
+  if (cred.user.uid !== user.uid) {
+    throw new Error('Please verify with the same Google account that is signed in.');
+  }
+  return cred;
 }
 
 export const completeGoogleRedirectSignIn = () => getRedirectResult(auth);

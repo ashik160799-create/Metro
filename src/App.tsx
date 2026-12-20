@@ -41,11 +41,14 @@ import { ReportsView } from './components/ReportsView';
 import { SavingsView } from './components/SavingsView';
 import {
   getLocalPinKey,
+  getLocalPinRecoveryKey,
   hashPinLocally,
+  hashRecoveryAnswer,
   NotificationsModal,
   OfflineBanner,
   PinLockOverlay,
   PWAInstallButton,
+  readPinRecoveryConfig,
 } from './components/SecurityAndPwa';
 import { TransactionsView } from './components/TransactionsView';
 import { GoalsView, TransfersView } from './components/TransfersAndGoalsView';
@@ -70,6 +73,7 @@ import {
   getAuthErrorMessage,
   loadFinanceStateFromFirestore,
   logOut,
+  reauthenticateWithGoogle,
   saveFinanceStateToFirestore,
   signInWithGoogle,
 } from './lib/firebase';
@@ -166,6 +170,9 @@ export default function App() {
 
   // Security PIN Lock & Notifications
   const [hasPin, setHasPin] = useState<boolean>(() => Boolean(localStorage.getItem(getLocalPinKey(null))));
+  const [pinRecoveryQuestion, setPinRecoveryQuestion] = useState<string | null>(
+    () => readPinRecoveryConfig(null)?.question || null
+  );
   const [isLocked, setIsLocked] = useState<boolean>(() =>
     Boolean(localStorage.getItem(getLocalPinKey(null)))
   );
@@ -283,6 +290,7 @@ export default function App() {
         setLastSyncedAt(null);
         const guestHasPin = Boolean(localStorage.getItem(getLocalPinKey(null)));
         setHasPin(guestHasPin);
+        setPinRecoveryQuestion(readPinRecoveryConfig(null)?.question || null);
         setIsLocked(guestHasPin);
         if (prevUid !== null) {
           skipNextLocalSaveRef.current = true;
@@ -300,6 +308,7 @@ export default function App() {
       setActiveStorageUid(user.uid);
       const userLocalPin = Boolean(localStorage.getItem(getLocalPinKey(user.uid)));
       setHasPin(userLocalPin);
+      setPinRecoveryQuestion(readPinRecoveryConfig(user.uid)?.question || null);
       setIsLocked(userLocalPin);
 
       const guestHasData = hasStoredFinanceState(null);
@@ -527,15 +536,33 @@ export default function App() {
     showToast('Signed out.');
   };
 
-  const handleSetPin = async (pin: string | null) => {
-    const pinKey = getLocalPinKey(activeStorageUidRef.current);
+  const handleSetPin = async (
+    pin: string | null,
+    recovery?: { question: string; answer: string } | null
+  ) => {
+    const uid = activeStorageUidRef.current;
+    const pinKey = getLocalPinKey(uid);
+    const recoveryKey = getLocalPinRecoveryKey(uid);
     if (pin) {
       const localHash = await hashPinLocally(pin);
       localStorage.setItem(pinKey, localHash);
       setHasPin(true);
+      if (recovery && recovery.question.trim() && recovery.answer.trim()) {
+        const answerHash = await hashRecoveryAnswer(recovery.answer);
+        localStorage.setItem(
+          recoveryKey,
+          JSON.stringify({ question: recovery.question.trim(), answerHash })
+        );
+        setPinRecoveryQuestion(recovery.question.trim());
+      } else if (recovery === null) {
+        localStorage.removeItem(recoveryKey);
+        setPinRecoveryQuestion(null);
+      }
     } else {
       localStorage.removeItem(pinKey);
+      localStorage.removeItem(recoveryKey);
       setHasPin(false);
+      setPinRecoveryQuestion(null);
     }
     if (auth.currentUser && navigator.onLine) {
       try {
@@ -569,6 +596,27 @@ export default function App() {
     if (!stored) return true;
     const candidate = await hashPinLocally(pin);
     return candidate === stored;
+  };
+
+  const handleRecoverPinWithGoogle = async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      await reauthenticateWithGoogle();
+      await handleSetPin(null, null);
+      showToast('PIN reset safely. All your financial data is untouched.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: getAuthErrorMessage(err) };
+    }
+  };
+
+  const handleRecoverPinWithQuestion = async (answer: string): Promise<boolean> => {
+    const config = readPinRecoveryConfig(activeStorageUidRef.current);
+    if (!config) return false;
+    const candidate = await hashRecoveryAnswer(answer);
+    if (candidate !== config.answerHash) return false;
+    await handleSetPin(null, null);
+    showToast('PIN reset safely. All your financial data is untouched.');
+    return true;
   };
 
   const handleDeleteCloudAccount = () => {
@@ -1611,7 +1659,11 @@ export default function App() {
     return (
       <>
         <PinLockOverlay
+          authUserEmail={authUser?.email || null}
+          recoveryQuestion={pinRecoveryQuestion}
           onVerify={handleVerifyPin}
+          onRecoverWithGoogle={authUser ? handleRecoverPinWithGoogle : undefined}
+          onRecoverWithQuestion={pinRecoveryQuestion ? handleRecoverPinWithQuestion : undefined}
           onUnlocked={() => setIsLocked(false)}
         />
         {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
@@ -2078,6 +2130,7 @@ export default function App() {
               state={state}
               authUser={authUser}
               hasPin={hasPin}
+              pinRecoveryQuestion={pinRecoveryQuestion}
               isSyncing={isSyncing}
               lastSyncedAt={lastSyncedAt}
               authError={authError}
